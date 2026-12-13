@@ -85,17 +85,71 @@ for (const rule of config.headers || []) {
   }
 }
 
-if (problems.length) {
-  console.error("Build check failed. Configuration problems:");
-  for (const p of problems) console.error(" - " + p);
-  process.exit(1);
+// ---------------------------------------------------------------------------
+// Secret-leak guard.
+//
+// The service-role key bypasses Row Level Security entirely. If it ever reaches
+// a file served to the browser, or a NEXT_PUBLIC_/VITE_ variable, the database
+// security model is void regardless of how correct the policies are. That makes
+// this a build-blocking check rather than a code-review convention.
+// ---------------------------------------------------------------------------
+const servedDirs = ["public"];
+const secretPatterns = [
+  { name: "service_role JWT payload", re: /"role"\s*:\s*"service_role"/ },
+  { name: "service_role env var reference", re: /SUPABASE_SERVICE_ROLE_KEY/ },
+  { name: "service-role secret key", re: /sb_secret_[A-Za-z0-9_-]{8,}/ },
+];
+
+for (const dir of servedDirs) {
+  const walk = (current) => {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) { walk(full); continue; }
+      if (!/\.(js|mjs|html|css|json|map|txt)$/i.test(entry.name)) continue;
+      const text = fs.readFileSync(full, "utf8");
+      for (const { name, re } of secretPatterns) {
+        if (re.test(text)) {
+          problems.push(`${path.relative(root, full)} appears to expose the ${name}; the browser bundle must never contain it`);
+        }
+      }
+    }
+  };
+  if (fs.existsSync(path.join(root, dir))) walk(path.join(root, dir));
+}
+
+// Public env prefixes are inlined into the client bundle by Vercel and bundlers,
+// so a service-role key stored under one of them is effectively published.
+const envExample = fs.existsSync(path.join(root, ".env.example"))
+  ? fs.readFileSync(path.join(root, ".env.example"), "utf8")
+  : "";
+for (const line of envExample.split("\n")) {
+  const m = line.match(/^\s*(NEXT_PUBLIC_|VITE_|REACT_APP_)(\w+)\s*=/);
+  if (m && /SERVICE_ROLE|SECRET/i.test(m[2])) {
+    problems.push(`.env.example exposes ${m[1]}${m[2]}; service-role secrets must not use a public env prefix`);
+  }
 }
 
 const index = fs.readFileSync(path.join(root, "public/index.html"), "utf8");
-for (const marker of ["Aviator Simulation Console", "id=\"view-overview\"", "id=\"claimTestArea\"", "/app.js"]) {
+for (const marker of [
+  "Aviator Simulation Console",
+  "id=\"view-overview\"",
+  "id=\"claimTestArea\"",
+  "/app.js",
+  "/auth.js",
+  "/supabase-state.js",
+  "id=\"authGate\"",
+]) {
   if (!index.includes(marker)) {
     console.error(`Build check failed: index.html missing marker: ${marker}`);
     process.exit(1);
   }
 }
+// All configuration and secret-leak problems are reported together so one run
+// surfaces every issue rather than only the first.
+if (problems.length) {
+  console.error("Build check failed. Problems:");
+  for (const problem of problems) console.error(" - " + problem);
+  process.exit(1);
+}
+
 console.log("Build check passed.");

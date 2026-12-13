@@ -282,7 +282,48 @@
       <footer class="footer"><span>Aviator Simulation Console · Paper trading only · Not affiliated with Aviator, Spribe, or OdiBet.</span><span id="footerVersion">v2.0.0</span></footer>
     </div>
   </div>
+  <div id="authGate" class="auth-gate" hidden>
+    <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+      <div class="auth-brand">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 16L10 6l4 7 2-3 4 6" stroke="#D4A853" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 19h16" stroke="#D4A853" stroke-width="1.2" stroke-linecap="round" opacity=".5"/></svg>
+        <div>
+          <h1 id="authTitle">Aviator Simulation Console</h1>
+          <p class="auth-sub">Paper trading only · simulated credits</p>
+        </div>
+      </div>
+
+      <div class="auth-tabs" role="tablist">
+        <button type="button" class="auth-tab active" id="authTabSignIn" role="tab" aria-selected="true" data-mode="signin">Sign in</button>
+        <button type="button" class="auth-tab" id="authTabSignUp" role="tab" aria-selected="false" data-mode="signup">Create account</button>
+      </div>
+
+      <form id="authForm" novalidate>
+        <div class="field" id="authUsernameField" hidden>
+          <label for="authUsername">Username</label>
+          <input id="authUsername" name="username" type="text" autocomplete="username" minlength="3" maxlength="30" pattern="[A-Za-z0-9_.\-]+" placeholder="optional, 3-30 characters">
+        </div>
+        <div class="field">
+          <label for="authEmail">Email</label>
+          <input id="authEmail" name="email" type="email" autocomplete="email" required placeholder="you@example.com">
+        </div>
+        <div class="field">
+          <label for="authPassword">Password</label>
+          <input id="authPassword" name="password" type="password" autocomplete="current-password" required minlength="6" placeholder="At least 6 characters">
+        </div>
+        <p class="auth-error" id="authError" role="alert" hidden></p>
+        <p class="auth-info" id="authInfo" role="status" hidden></p>
+        <button type="submit" class="btn btn-primary auth-submit" id="authSubmitBtn">Sign in</button>
+      </form>
+
+      <div class="auth-links">
+        <button type="button" class="link-btn" id="authForgotBtn">Forgot password?</button>
+      </div>
+      <p class="auth-foot">Simulated credits only. This console never connects to Aviator, Spribe, OdiBet, or any real-money service, and never collects third-party credentials.</p>
+    </div>
+  </div>
   <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+  <script src="/auth.js"></script>
+  <script src="/supabase-state.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

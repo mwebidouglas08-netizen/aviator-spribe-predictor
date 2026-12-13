@@ -46,30 +46,85 @@
     return data;
   }
 
+  const VIEW_TITLES = {overview:"Overview", simulation:"Live Simulation", risk:"Risk & Strategy", transactions:"Transactions", analytics:"Analytics", claimlab:"Claim Watcher Lab", settings:"Settings & Health"};
+
   function setView(name) {
-    $(".nav-item").forEach(btn => btn.classList.toggle("active", btn.dataset.view === name));
-    $(".view").forEach(v => v.classList.add("active"));
-    const titles = {overview:"Overview", simulation:"Live Simulation", risk:"Risk & Strategy", transactions:"Transactions", analytics:"Analytics", claimlab:"Claim Watcher Lab", settings:"Settings & Health"};
-    $("pageTitle").textContent = titles[name] || name;
-    if (window.innerWidth <= 980) $("sidebar").classList.remove("open");
-    const target = document.getElementById(`view-${name}`);
-    if (target) target.scrollIntoView({behavior:'smooth',block:'start'});
+    if (!VIEW_TITLES[name]) name = "overview";
+    $$(".nav-item").forEach(btn => {
+      const on = btn.dataset.view === name;
+      btn.classList.toggle("active", on);
+      if (on) btn.setAttribute("aria-current", "page"); else btn.removeAttribute("aria-current");
+    });
+    // Exactly one view visible: remove from every section, then add to the target.
+    $$(".view").forEach(v => v.classList.toggle("active", v.id === `view-${name}`));
+    $("pageTitle").textContent = VIEW_TITLES[name];
+    if (window.location.hash !== `#${name}`) {
+      try { history.replaceState(null, "", `#${name}`); } catch { window.location.hash = name; }
+    }
+    closeDrawer({ restoreFocus: false });
+    window.scrollTo({ top: 0, behavior: "auto" });
     if (name === "transactions") loadTransactions();
     if (name === "settings") loadHealth();
+    // Charts are sized from their container; re-measure once the view is laid out.
+    requestAnimationFrame(() => {
+      if (state.snapshot) renderCharts(state.snapshot);
+      markScrollable();
+    });
+  }
+
+  const mobileQuery = () => window.matchMedia("(max-width: 900px)").matches;
+  const isDrawerOpen = () => $("sidebar").classList.contains("open");
+
+  function openDrawer() {
+    const sb = $("sidebar"), toggle = $("mobileNavToggle"), backdrop = $("navBackdrop");
+    sb.classList.add("open");
+    toggle.setAttribute("aria-expanded", "true");
+    toggle.setAttribute("aria-label", "Close navigation");
+    if (backdrop) { backdrop.hidden = false; requestAnimationFrame(() => backdrop.classList.add("visible")); }
+    document.body.classList.add("nav-open");
+    const current = sb.querySelector(".nav-item.active") || sb.querySelector(".nav-item");
+    if (current) current.focus({ preventScroll: true });
+  }
+
+  function closeDrawer({ restoreFocus = true } = {}) {
+    const sb = $("sidebar"), toggle = $("mobileNavToggle"), backdrop = $("navBackdrop");
+    document.body.classList.remove("nav-open");
+    if (!sb.classList.contains("open")) return;
+    sb.classList.remove("open");
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.setAttribute("aria-label", "Open navigation");
+    if (backdrop) {
+      backdrop.classList.remove("visible");
+      setTimeout(() => { if (!isDrawerOpen()) backdrop.hidden = true; }, 200);
+    }
+    if (restoreFocus && mobileQuery()) toggle.focus({ preventScroll: true });
   }
 
   function bindNav() {
     $$(".nav-item").forEach(btn => btn.addEventListener("click", () => setView(btn.dataset.view)));
     $$("[data-goto]").forEach(btn => btn.addEventListener("click", () => setView(btn.dataset.goto)));
-    $("mobileNavToggle").addEventListener("click", () => {
-      const open = $("sidebar").classList.toggle("open");
-      $("mobileNavToggle").setAttribute("aria-expanded", String(open));
-    });
+    const toggle = $("mobileNavToggle"), backdrop = $("navBackdrop"), sidebar = $("sidebar");
+    toggle.addEventListener("click", () => { if (isDrawerOpen()) closeDrawer(); else openDrawer(); });
+    if (backdrop) backdrop.addEventListener("click", () => closeDrawer());
+    // Outside interaction closes the drawer.
     document.addEventListener("click", (e) => {
-      if (window.innerWidth > 980) return;
-      const sb = $("sidebar"); const toggle = $("mobileNavToggle");
-      if (sb.classList.contains("open") && !sb.contains(e.target) && !toggle.contains(e.target)) sb.classList.remove("open");
+      if (!mobileQuery() || !isDrawerOpen()) return;
+      if (!sidebar.contains(e.target) && !toggle.contains(e.target)) closeDrawer({ restoreFocus: false });
     });
+    // Escape closes; Tab is trapped inside the open drawer.
+    document.addEventListener("keydown", (e) => {
+      if (!isDrawerOpen()) return;
+      if (e.key === "Escape") { e.preventDefault(); closeDrawer(); return; }
+      if (e.key !== "Tab") return;
+      const focusable = $$('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])', sidebar)
+        .filter(el => !el.disabled && el.offsetParent !== null);
+      if (!focusable.length) return;
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
+    // Growing past the breakpoint must never leave a stale drawer or scroll lock.
+    window.addEventListener("resize", () => { if (!mobileQuery()) closeDrawer({ restoreFocus: false }); });
   }
 
   function setStatusPill(status) {
@@ -203,6 +258,16 @@
       </div>`).join("");
   }
 
+  // Reveal the scroll hint only when a table genuinely overflows its container.
+  function markScrollable() {
+    $$(".table-wrap").forEach(wrap => {
+      const overflows = wrap.scrollWidth > wrap.clientWidth + 1;
+      wrap.classList.toggle("is-scrollable", overflows);
+      const hint = wrap.nextElementSibling;
+      if (hint && hint.classList.contains("table-hint")) hint.hidden = !overflows;
+    });
+  }
+
   function renderEvents(snap) {
     const items = (snap.events || []).slice(0, 20);
     if (!items.length) { $("eventsTableBody").innerHTML = '<tr><td colspan="4" class="empty-cell">No events yet.</td></tr>'; return; }
@@ -212,6 +277,7 @@
       <td>${esc(e.event_type || e.type || "-")}</td>
       <td class="msg-cell">${esc(e.message || "")}</td>
     </tr>`).join("");
+    markScrollable();
   }
 
   function pushRoundHistory(round) {
@@ -259,31 +325,65 @@
     return points.slice(-60);
   }
 
+  // Charts are drawn in *device* pixels: the viewBox matches the measured box,
+  // so 1 SVG unit === 1 CSS px. That keeps labels readable on a 320px phone
+  // and avoids the distortion a stretched 800-unit viewBox would cause.
+  // Compact tick label (1.2k) so the Y gutter stays narrow on phones.
+  // One unit for the whole axis (all "12.4k" or all plain) and precision that
+  // follows the tick gap, so neighbouring labels can never read identically.
+  function axisMoney(v, step, useK) {
+    const n = Number(v) || 0;
+    const gap = Math.abs(Number(step) || 0);
+    if (useK) {
+      const d = gap / 1000 >= 1 ? 0 : gap / 1000 >= 0.1 ? 1 : 2;
+      return `${(n / 1000).toFixed(d)}k`;
+    }
+    const d = gap >= 10 ? 0 : gap >= 1 ? 1 : 2;
+    return n.toFixed(d);
+  }
+
+  function chartBox(svg, fallbackH) {
+    const box = svg.parentElement ? svg.parentElement.getBoundingClientRect() : {width: 0};
+    const w = Math.max(280, Math.round(box.width || svg.clientWidth || 600));
+    const h = Math.max(120, Math.round(svg.clientHeight || fallbackH));
+    return { w, h };
+  }
+
   function renderLineChart(svgId, points, valueKey="balance") {
     const svg = $(svgId);
     if (!svg) return;
-    const w = 800, h = 220, pad = {l:48,r:20,t:20,b:28};
-    const vals = points.map(p => Number(p[valueKey]));
-    const min = Math.min(...vals);
-    const max = Math.max(...vals);
+    const { w, h } = chartBox(svg, 220);
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    const pts = (points || []).filter(p => Number.isFinite(Number(p[valueKey])));
+    if (pts.length < 2) {
+      svg.innerHTML = `<text x="${w / 2}" y="${h / 2}" text-anchor="middle" fill="#6f7f92" font-size="12" font-family="inherit">Not enough history yet.</text>`;
+      return;
+    }
+    const pad = { l: Math.min(64, Math.max(44, Math.round(w * 0.13))), r: 12, t: 16, b: 24 };
+    const vals = pts.map(p => Number(p[valueKey]));
+    const min = Math.min(...vals), max = Math.max(...vals);
     const span = Math.max(1, max - min);
-    const x = (i) => pad.l + (i * (w - pad.l - pad.r) / Math.max(1, points.length - 1));
+    const x = (i) => pad.l + (i * (w - pad.l - pad.r) / Math.max(1, pts.length - 1));
     const y = (v) => pad.t + ((max - v) * (h - pad.t - pad.b) / span);
-    const line = points.map((p,i) => `${i===0?'M':'L'} ${x(i).toFixed(1)} ${y(Number(p[valueKey])).toFixed(1)}`).join(" ");
-    const area = `${line} L ${x(points.length-1).toFixed(1)} ${(h-pad.b).toFixed(1)} L ${x(0).toFixed(1)} ${(h-pad.b).toFixed(1)} Z`;
-    const grid = [0,0.25,0.5,0.75,1].map(t => {
-      const gy = pad.t + (h-pad.t-pad.b)*t;
-      const gv = max - span*t;
-      return `<line x1="${pad.l}" y1="${gy}" x2="${w-pad.r}" y2="${gy}" stroke="#243041" stroke-width="1"/>
-        <text x="8" y="${gy+4}" fill="#7f8ea1" font-size="11">${money(gv).replace('$','')}</text>`;
+    const line = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${x(i).toFixed(1)} ${y(Number(p[valueKey])).toFixed(1)}`).join(" ");
+    const area = `${line} L ${x(pts.length - 1).toFixed(1)} ${(h - pad.b).toFixed(1)} L ${x(0).toFixed(1)} ${(h - pad.b).toFixed(1)} Z`;
+    // Four horizontal rules whose labels shrink to fit the gutter.
+    const useK = Math.max(Math.abs(max), Math.abs(min)) >= 10000;
+    const grid = [0, 1 / 3, 2 / 3, 1].map(t => {
+      const gy = pad.t + (h - pad.t - pad.b) * t;
+      const gv = max - span * t;
+      const label = axisMoney(gv, span / 3, useK);
+      return `<line x1="${pad.l}" y1="${gy.toFixed(1)}" x2="${w - pad.r}" y2="${gy.toFixed(1)}" stroke="#243041" stroke-width="1"/>
+        <text x="${pad.l - 8}" y="${(gy + 3.5).toFixed(1)}" text-anchor="end" fill="#7f8ea1" font-size="10" font-family="var(--mono)">${label}</text>`;
     }).join("");
-    const last = points[points.length-1];
+    const last = pts[pts.length - 1];
+    const cx = x(pts.length - 1).toFixed(1), cy = y(Number(last[valueKey])).toFixed(1);
     svg.innerHTML = `
       <defs><linearGradient id="balGrad-${svgId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#D4A853" stop-opacity="0.28"/><stop offset="100%" stop-color="#D4A853" stop-opacity="0"/></linearGradient></defs>
       ${grid}
       <path d="${area}" fill="url(#balGrad-${svgId})"></path>
       <path d="${line}" fill="none" stroke="#D4A853" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
-      <circle cx="${x(points.length-1).toFixed(1)}" cy="${y(Number(last[valueKey])).toFixed(1)}" r="3.5" fill="#D4A853"/>
+      <circle cx="${cx}" cy="${cy}" r="3.5" fill="#D4A853"/>
     `;
   }
 
@@ -292,23 +392,29 @@
     if (!svg) return;
     const wins = Number(snap.stats?.wins ?? 0);
     const losses = Number(snap.stats?.losses ?? 0);
-    const total = Math.max(1, wins + losses);
-    const w = 800, h = 260, pad = {l:60,r:40,t:30,b:40};
-    const bw = 140;
+    const { w, h } = chartBox(svg, 260);
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    const settled = wins + losses;
+    const pad = { l: 16, r: 16, t: 34, b: 40 };
     const baseY = h - pad.b;
+    const plotH = Math.max(60, baseY - pad.t);
     const maxV = Math.max(1, wins, losses);
-    const scale = (v) => (v / maxV) * (h - pad.t - pad.b);
-    const x1 = 220, x2 = 440;
+    const scale = (v) => (v / maxV) * plotH;
+    // Bars are a fraction of the plot width so they never collide on narrow screens.
+    const slot = (w - pad.l - pad.r) / 2;
+    const bw = Math.max(38, Math.min(120, slot * 0.55));
+    const cx = (i) => pad.l + slot * (i + 0.5);
     const h1 = scale(wins), h2 = scale(losses);
+    const winRate = settled ? Math.round((wins / settled) * 100) : 0;
     svg.innerHTML = `
-      <line x1="${pad.l}" y1="${baseY}" x2="${w-pad.r}" y2="${baseY}" stroke="#2A3441"/>
-      <rect x="${x1}" y="${baseY-h1}" width="${bw}" height="${h1}" rx="4" fill="#5FB38A" opacity="0.85"></rect>
-      <rect x="${x2}" y="${baseY-h2}" width="${bw}" height="${h2}" rx="4" fill="#D96C6C" opacity="0.85"></rect>
-      <text x="${x1+bw/2}" y="${baseY-h1-10}" text-anchor="middle" fill="#E7EDF5" font-size="14" font-weight="600">${wins}</text>
-      <text x="${x2+bw/2}" y="${baseY-h2-10}" text-anchor="middle" fill="#E7EDF5" font-size="14" font-weight="600">${losses}</text>
-      <text x="${x1+bw/2}" y="${h-12}" text-anchor="middle" fill="#9AA8B7" font-size="12">Wins</text>
-      <text x="${x2+bw/2}" y="${h-12}" text-anchor="middle" fill="#9AA8B7" font-size="12">Losses</text>
-      <text x="${w/2}" y="20" text-anchor="middle" fill="#7f8ea1" font-size="12">Settled bets: ${wins+losses} · Win rate: ${total ? Math.round((wins/(wins+losses||1))*100) : 0}%</text>
+      <line x1="${pad.l}" y1="${baseY}" x2="${w - pad.r}" y2="${baseY}" stroke="#2A3441"/>
+      <rect x="${(cx(0) - bw / 2).toFixed(1)}" y="${(baseY - h1).toFixed(1)}" width="${bw.toFixed(1)}" height="${h1.toFixed(1)}" rx="4" fill="#5FB38A" opacity="0.85"></rect>
+      <rect x="${(cx(1) - bw / 2).toFixed(1)}" y="${(baseY - h2).toFixed(1)}" width="${bw.toFixed(1)}" height="${h2.toFixed(1)}" rx="4" fill="#D96C6C" opacity="0.85"></rect>
+      <text x="${cx(0).toFixed(1)}" y="${Math.max(pad.t - 6, baseY - h1 - 9).toFixed(1)}" text-anchor="middle" fill="#E7EDF5" font-size="13" font-weight="600">${wins}</text>
+      <text x="${cx(1).toFixed(1)}" y="${Math.max(pad.t - 6, baseY - h2 - 9).toFixed(1)}" text-anchor="middle" fill="#E7EDF5" font-size="13" font-weight="600">${losses}</text>
+      <text x="${cx(0).toFixed(1)}" y="${h - 14}" text-anchor="middle" fill="#9AA8B7" font-size="11">Wins</text>
+      <text x="${cx(1).toFixed(1)}" y="${h - 14}" text-anchor="middle" fill="#9AA8B7" font-size="11">Losses</text>
+      <text x="${w / 2}" y="16" text-anchor="middle" fill="#7f8ea1" font-size="11">Settled bets: ${settled} · Win rate: ${winRate}%</text>
     `;
   }
 
@@ -372,6 +478,7 @@
     $("txPageInfo").textContent = `Page ${page} of ${pages}`;
     $("txPrevBtn").disabled = state.txOffset <= 0;
     $("txNextBtn").disabled = state.txOffset + state.txLimit >= total;
+    markScrollable();
   }
 
   async function loadHealth() {
@@ -458,9 +565,24 @@
     state.pollTimer = setInterval(() => { loadState().catch(()=>{}); }, 2000);
   }
 
+  function bindChartResize() {
+    let timer = null;
+    window.addEventListener("resize", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { if (state.snapshot) renderCharts(state.snapshot); markScrollable(); }, 150);
+    });
+  }
+
   async function boot() {
     bindNav();
     bindActions();
+    bindChartResize();
+    const initial = (window.location.hash || "").replace("#", "");
+    setView(VIEW_TITLES[initial] ? initial : "overview");
+    window.addEventListener("hashchange", () => {
+      const next = (window.location.hash || "").replace("#", "");
+      if (VIEW_TITLES[next]) setView(next);
+    });
     bindClaimLab();
     startClock();
     await loadState().catch((e) => { toast(e.message || "Failed to load state.", "error"); });

@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#claimlab");
 
   await page.locator("#claimWatcherEnabled").check();
 
@@ -566,7 +566,7 @@ test("measures JavaScript heap usage after repeated DOM operations", async ({ pa
 test("checks DOM node and event listener retention after repeated cleanup", async ({ page }) => {
   test.setTimeout(60000);
 
-  await page.goto("/");
+  await page.goto("/#claimlab");
 
   const client = await page.context().newCDPSession(page);
 
@@ -642,7 +642,7 @@ test("checks DOM node and event listener retention after repeated cleanup", asyn
 test("captures heap snapshots before and after repeated DOM cleanup", async ({ page }, testInfo) => {
   test.setTimeout(120000);
 
-  await page.goto("/");
+  await page.goto("/#claimlab");
 
   const client = await page.context().newCDPSession(page);
 

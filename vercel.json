@@ -10,7 +10,7 @@
   },
   "rewrites": [
     {
-      "source": "/((?!api(?:/|$)).*)",
+      "source": "/((?!api(?:/|$))(?!manifest\\.webmanifest$)(?!service-worker\\.js$)(?!offline\\.html$)(?!icons/).*)",
       "destination": "/index.html"
     }
   ],

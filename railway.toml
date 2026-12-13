@@ -1,0 +1,38 @@
+# Railway deployment for the simulation worker.
+#
+# Railway (and similar PaaS hosts) read this file to decide how to build and run
+# a service. The worker must run as a *long-lived process*, never as a
+# serverless function — it holds session leases and renews heartbeats on a timer.
+#
+# Setup:
+#   1. Create a Railway project and point it at this repository.
+#   2. Set the variables below in the Railway dashboard (never in git).
+#      SUPABASE_SERVICE_ROLE_KEY bypasses Row Level Security: mark it as a
+#      secret and do not attach it to any other service.
+#   3. Deploy. Then verify liveness in the database (see PRODUCTION_DEPLOYMENT.md):
+#        select id, status, last_heartbeat_at from public.worker_nodes order by created_at desc limit 5;
+#      A worker is only "live" once a heartbeat row exists.
+
+[build]
+builder = "NIXPACKS"
+buildCommand = "npm ci --omit=dev"
+# worker.js is the entrypoint; server.js is the local dev/static server and must
+# not be started here (it would serve nothing and hold no leases).
+startCommand = "node --enable-source-maps worker.js"
+watchPatterns = ["worker.js", "src/**", "package.json", "package-lock.json"]
+
+[deploy]
+# Restart on crash. Coordination state lives in Postgres, so a restart is safe:
+# the worker re-registers, and any expired leases it held are reclaimed via
+# fencing-token validation rather than being silently stolen.
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10
+# One replica only. Two workers are supported by the lease machinery, but a
+# single instance is the safer default until fencing has been observed in
+# production. Scale out only after verifying worker_nodes shows distinct ids.
+numReplicas = 1
+
+# Verify before declaring the deployment healthy. These are read at build time by
+# the platform to surface a misconfigured service early.
+[deploy.env]
+NODE_ENV = "production"

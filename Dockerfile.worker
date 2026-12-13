@@ -1,0 +1,46 @@
+# Simulation worker — container image
+#
+# Why the worker is containerised and the API is not:
+# the Vercel functions are stateless request handlers and must never hold a
+# timer or an in-memory simulation loop. The worker is the opposite — it is a
+# long-lived process that owns session leases, renews heartbeats, and settles
+# rounds. It needs a host that keeps a process alive (Railway, Fly, Render, a VM,
+# or the Compose service below), and it is the only component that receives the
+# service-role key.
+#
+# The image is deliberately small: no dev dependencies, no browser, no data
+# directory. All production state lives in Supabase Postgres.
+
+FROM node:22-slim AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+# --omit=dev keeps Playwright and other test tooling out of the runtime image.
+RUN npm ci --omit=dev && npm cache clean --force
+
+FROM node:22-slim AS runtime
+ENV NODE_ENV=production
+WORKDIR /app
+
+# Run as an unprivileged user; the worker never needs root or a writable volume.
+RUN groupadd --gid 10001 worker \
+ && useradd --uid 10001 --gid worker --create-home --shell /usr/sbin/nologin worker
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY package.json ./
+COPY src ./src
+COPY worker.js ./
+COPY supabase ./supabase
+
+USER worker
+
+# Fail fast if the worker cannot reach Supabase or loses its credentials.
+# `--enable-source-maps` keeps stack traces readable in the host's log viewer.
+CMD ["node", "--enable-source-maps", "worker.js"]
+
+# Liveness is proven by the database, not by a local HTTP port: the worker writes
+# a heartbeat every WORKER_HEARTBEAT_MS and holds a fencing token per session.
+# Operators should confirm liveness with:
+#   select * from public.worker_nodes where id = '<worker id>';
+#   select * from public.session_leases where worker_id = '<worker id>';
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "const u=process.env.SUPABASE_URL,k=process.env.SUPABASE_SERVICE_ROLE_KEY;process.exit(u&&k?0:1)"

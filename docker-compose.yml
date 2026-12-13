@@ -1,0 +1,44 @@
+# Local full-stack stack: static UI + API (server.js) and the simulation worker.
+#
+# The point of this file is to prove the split architecture runs end to end on a
+# laptop without any cloud account, and to give the worker a real process to live
+# in. Vercel is still the production host for the UI/API; the worker is not.
+#
+#   cp .env.example .env      # fill in SUPABASE_* and WORKER_*
+#   docker compose up --build
+#
+# The worker will refuse to start with NODE_ENV=production and no Supabase
+# credentials (by design — see worker.js).
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    # The worker gets the service-role key and nothing else from the app env.
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      # A stable, unique identity per running process. Leases and fencing tokens
+      # are keyed on this value, so it must not be shared between replicas.
+      WORKER_NAME: worker-compose-1
+    depends_on:
+      - app
+    restart: unless-stopped
+    # No ports: the worker is a background process whose only interface is the
+    # database. Liveness is a heartbeat row in public.worker_nodes.

@@ -1,12 +1,25 @@
-import { json, handleOptions, requireMethod, setCors, securityHeaders, errorJson } from "./_lib/http.js";
-import { requireUser } from "./_lib/auth.js";
+import { route } from "./_lib/route.js";
+import { getProfile } from "./_lib/sessions.js";
+import { supabaseEnv } from "./_lib/context.js";
 
-export default async function handler(req, res) {
-  setCors(req, res); securityHeaders(res);
-  if (handleOptions(req, res)) return;
-  if (!requireMethod(req, res, ["GET"])) return;
-  try {
-    const auth = await requireUser(req).catch(() => null);
-    return json(res, 200, { authenticated: Boolean(auth && auth.user), user: auth?.user ? { id: auth.user.id, email: auth.user.email } : null, mode: auth?.mode || "none" });
-  } catch (e) { return errorJson(res, e); }
-}
+/**
+ * GET /api/me
+ *
+ * Reports the verified identity and the caller's own profile row. The profile is
+ * read with the caller's token, so RLS guarantees it is theirs.
+ */
+export default route({
+  methods: ["GET"],
+  handler: async (req, res, ctx) => {
+    const { configured } = supabaseEnv();
+    const profile = ctx.mode === "supabase" ? await getProfile(ctx) : null;
+    return {
+      ok: true,
+      authenticated: true,
+      mode: ctx.mode,
+      supabaseConfigured: configured,
+      user: { id: ctx.user.id, email: ctx.user.email },
+      profile,
+    };
+  },
+});

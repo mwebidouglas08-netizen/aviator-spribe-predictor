@@ -4,6 +4,7 @@
   const $$ = (sel, root=document) => Array.from(root.querySelectorAll(sel));
   const state = {
     snapshot: null,
+    sessionId: null,
     txOffset: 0,
     txLimit: 20,
     txFilters: { q: "", type: "", outcome: "" },
@@ -29,10 +30,21 @@
     setTimeout(() => { el.classList.add("hide"); setTimeout(() => el.remove(), 250); }, 3200);
   }
 
+  // Every request carries the verified Supabase access token. The backend
+  // re-verifies it; the token is never trusted on its own.
+  function authHeaders() {
+    return (window.AppAuth && window.AppAuth.authHeaders) ? window.AppAuth.authHeaders() : {};
+  }
+
   async function api(path, opts={}) {
     const res = await fetch(path, {
       method: opts.method || "GET",
-      headers: { "content-type": "application/json", ...(opts.headers||{}) },
+      headers: {
+        "content-type": "application/json",
+        ...authHeaders(),
+        ...(opts.headers||{}),
+        ...(opts.idempotencyKey ? { "idempotency-key": opts.idempotencyKey } : {}),
+      },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
       credentials: "same-origin",
     });
@@ -41,9 +53,19 @@
     try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }
     if (!res.ok) {
       const err = new Error(data?.error || `Request failed (${res.status})`);
-      err.status = res.status; err.data = data; throw err;
+      err.status = res.status; err.data = data;
+      if (res.status === 401) {
+        err.message = "Your session has expired. Please sign in again.";
+        if (window.AppShell && window.AppShell.onUnauthorized) window.AppShell.onUnauthorized();
+      }
+      throw err;
     }
     return data;
+  }
+
+  function newIdempotencyKey() {
+    if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+    return `idem-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   }
 
   const VIEW_TITLES = {overview:"Overview", simulation:"Live Simulation", risk:"Risk & Strategy", transactions:"Transactions", analytics:"Analytics", claimlab:"Claim Watcher Lab", settings:"Settings & Health"};
@@ -446,20 +468,33 @@
   }
 
   async function loadState() {
-    const snap = await api(`/api/state?txLimit=60&txOffset=0`);
+    const sessionId = state.sessionId ? `&sessionId=${encodeURIComponent(state.sessionId)}` : "";
+    const res = await api(`/api/state?txLimit=60${sessionId}`);
+    const payload = res && res.data ? res.data : res;
+    const snap = window.SupabaseState
+      ? window.SupabaseState.toSnapshot(payload, state.snapshot)
+      : payload;
+    if (snap && snap.session && snap.session.id) state.sessionId = snap.session.id;
     renderSnapshot(snap);
     return snap;
   }
 
   async function loadTransactions() {
     const params = new URLSearchParams();
-    params.set("limit", String(state.txLimit));
-    params.set("offset", String(state.txOffset));
-    if (state.txFilters.type) params.set("type", state.txFilters.type);
-    if (state.txFilters.outcome) params.set("outcome", state.txFilters.outcome);
-    if (state.txFilters.q) params.set("q", state.txFilters.q);
-    const data = await api(`/api/transactions?${params.toString()}`);
-    const items = data.items || [];
+    params.set("transactions", String(state.txLimit));
+    if (state.sessionId) params.set("sessionId", state.sessionId);
+    const res = await api(`/api/history?${params.toString()}`);
+    const history = res && res.data ? res.data : res;
+    let items = history.transactions || [];
+    // Filtering happens client-side over the authenticated, already-scoped page.
+    if (state.txFilters.type) items = items.filter(t => t.transaction_type === state.txFilters.type);
+    if (state.txFilters.outcome) items = items.filter(t => (t.outcome || "") === state.txFilters.outcome);
+    if (state.txFilters.q) {
+      const q = state.txFilters.q.toLowerCase();
+      items = items.filter(t => String(t.transaction_type || "").toLowerCase().includes(q)
+        || String(t.outcome || "").toLowerCase().includes(q));
+    }
+    const data = { items, total: history.transactionTotal ?? items.length };
     $("txTableBody").innerHTML = items.length ? items.map(tx => {
       const amount = tx.amount ?? tx.credit ?? null;
       const net = tx.net;
@@ -501,26 +536,111 @@
   }
 
   function bindActions() {
-    $("startBtn").addEventListener("click", async () => { try { renderSnapshot(await api("/api/simulation/start", {method:"POST"})); toast("Simulation started."); } catch(e){ toast(e.message,"error"); } });
+    /**
+     * Send a simulation command, then re-read authoritative state.
+     *
+     * The click does NOT put the UI into a "running" state. The server replies
+     * 202 Accepted; the worker applies the change asynchronously. We refresh
+     * from the database so the dashboard never claims a state that has not
+     * actually happened. `pollCommand` then watches the command to completion.
+     */
+    async function sendCommand(action, body = {}, successMessage) {
+      const verb = action.charAt(0).toUpperCase() + action.slice(1);
+      try {
+        const res = await api(`/api/simulation/${action}`, {
+          method: "POST",
+          body,
+          idempotencyKey: newIdempotencyKey(),
+        });
+        const payload = res && res.data !== undefined ? res.data : res;
+        toast(`${verb} command queued. Applying…`);
+        await loadState();
+        if (payload?.command?.id) pollCommand(payload.command.id, successMessage);
+      } catch (e) {
+        toast(e.message, "error");
+      }
+    }
+
+    /**
+     * Poll a single command until the worker reaches a terminal state.
+     * Gives up after ~30s so a missing worker degrades to a readable message
+     * instead of an infinite spinner.
+     */
+    function pollCommand(commandId, successMessage) {
+      let attempts = 0;
+      const tick = async () => {
+        attempts += 1;
+        try {
+          const res = await api(`/api/command-status?commandId=${encodeURIComponent(commandId)}`);
+          const payload = res && res.data ? res.data : res;
+          const cmd = payload?.commands?.[0];
+          if (!cmd) return;
+          if (cmd.status === "completed") {
+            toast(successMessage || `${cmd.type} applied.`);
+            await loadState();
+            return;
+          }
+          if (cmd.status === "failed") {
+            toast(cmd.error || `${cmd.type} failed.`, "error");
+            await loadState();
+            return;
+          }
+          if (cmd.status === "cancelled") {
+            toast(`${cmd.type} was cancelled.`, "error");
+            await loadState();
+            return;
+          }
+          if (attempts >= 20) {
+            toast(`${cmd.type} is still queued — the worker has not claimed it yet.`, "error");
+            await loadState();
+            return;
+          }
+          await loadState();
+          setTimeout(tick, 1500);
+        } catch {
+          if (attempts < 20) setTimeout(tick, 2000);
+        }
+      };
+      setTimeout(tick, 900);
+    }
+
+    $("startBtn").addEventListener("click", () => sendCommand("start", {}, "Simulation started."));
     $("overviewStartBtn").addEventListener("click", () => $("startBtn").click());
-    $("stopBtn").addEventListener("click", async () => { try { renderSnapshot(await api("/api/simulation/stop", {method:"POST"})); toast("Simulation stopped."); } catch(e){ toast(e.message,"error"); } });
+    $("stopBtn").addEventListener("click", () => sendCommand("stop", {}, "Simulation stopped."));
     $("overviewStopBtn").addEventListener("click", () => $("stopBtn").click());
-    $("pauseBtn").addEventListener("click", async () => { try { renderSnapshot(await api("/api/simulation/pause", {method:"POST"})); toast("Simulation paused."); } catch(e){ toast(e.message,"error"); } });
-    $("resetBtn").addEventListener("click", async () => {
-      if (!confirm("Reset the paper session? This preserves history in the store but starts a fresh session state.")) return;
-      try { renderSnapshot(await api("/api/simulation/reset", {method:"POST"})); toast("Session reset."); } catch(e){ toast(e.message,"error"); }
+    $("pauseBtn").addEventListener("click", () => sendCommand("pause", {}, "Simulation paused."));
+    $("resetBtn").addEventListener("click", () => {
+      if (!confirm("Reset the paper session? History is preserved; a fresh simulated balance is seeded.")) return;
+      sendCommand("reset", {}, "Session reset.");
     });
     $("settingsForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.currentTarget);
-      const body = Object.fromEntries(fd.entries());
-      try { renderSnapshot(await api("/api/simulation/config", {method:"POST", body})); toast("Configuration saved."); }
-      catch(err){ toast(err.message, "error"); }
+      const raw = Object.fromEntries(fd.entries());
+      // Numeric fields must be numbers before they reach zod on the server.
+      const config = {};
+      for (const [k, v] of Object.entries(raw)) {
+        if (k === "strategy") { config[k] = v; continue; }
+        const n = Number(v);
+        if (Number.isFinite(n) && v !== "") config[k] = n;
+      }
+      try {
+        const res = await api("/api/config", {
+          method: "POST",
+          body: { sessionId: state.sessionId, config },
+          idempotencyKey: newIdempotencyKey(),
+        });
+        const payload = res && res.data !== undefined ? res.data : res;
+        toast("Configuration queued. Applying…");
+        await loadState();
+        if (payload?.command?.id) pollCommand(payload.command.id, "Configuration saved.");
+      } catch (err) {
+        toast(err.message, "error");
+      }
     });
-    $("reconcileBtn").addEventListener("click", async () => {
-      if (!confirm("Void unresolved bet and return stake to balance? This is a manual reconciliation action.")) return;
-      try { renderSnapshot(await api("/api/simulation/reconcile", {method:"POST", body:{action:"void"}})); toast("Unresolved bet reconciled."); }
-      catch(e){ toast(e.message,"error"); }
+    $("reconcileBtn").addEventListener("click", () => {
+      if (!confirm("Void the unresolved bet and return its stake? This records an adjustment and never invents a round outcome.")) return;
+      sendCommand("reconcile", {}, "Unresolved bet reconciled.");
     });
     $("txApplyBtn").addEventListener("click", async () => {
       state.txFilters.q = $("txSearch").value.trim();
@@ -577,6 +697,128 @@
     });
   }
 
+  // --- Authentication gate (Supabase mode only) ---
+  //
+  // In local file mode Auth is not configured, so the gate never appears and the
+  // dashboard behaves exactly as before. When Supabase IS configured, the
+  // dashboard is not populated at all until a verified session exists: no
+  // placeholder balances, no stale figures.
+  const AuthGate = {
+    mode: "signin",
+    mounted: false,
+
+    mount() {
+      if (this.mounted) return;
+      this.mounted = true;
+      const tabs = [$("authTabSignIn"), $("authTabSignUp")];
+      tabs.forEach((tab) => tab && tab.addEventListener("click", () => this.setMode(tab.dataset.mode)));
+      $("authForm")?.addEventListener("submit", (e) => this.submit(e));
+      $("authForgotBtn")?.addEventListener("click", () => this.forgot());
+    },
+
+    setMode(mode) {
+      this.mode = mode;
+      const isSignUp = mode === "signup";
+      const tabs = [$("authTabSignIn"), $("authTabSignUp")];
+      tabs.forEach((tab) => {
+        const on = tab?.dataset.mode === mode;
+        tab?.classList.toggle("active", on);
+        tab?.setAttribute("aria-selected", String(on));
+      });
+      const userField = $("authUsernameField");
+      if (userField) userField.hidden = !isSignUp;
+      const pw = $("authPassword");
+      if (pw) pw.setAttribute("autocomplete", isSignUp ? "new-password" : "current-password");
+      const submit = $("authSubmitBtn");
+      if (submit) submit.textContent = isSignUp ? "Create account" : "Sign in";
+      this.message("error", "");
+      this.message("info", "");
+    },
+
+    message(kind, text) {
+      const el = kind === "error" ? $("authError") : $("authInfo");
+      if (!el) return;
+      if (!text) { el.hidden = true; el.textContent = ""; return; }
+      el.textContent = text;
+      el.hidden = false;
+    },
+
+    show(reason) {
+      this.mount();
+      const gate = $("authGate");
+      const app = $("app");
+      if (gate) gate.hidden = false;
+      if (app) app.setAttribute("aria-hidden", "true");
+      document.body.classList.add("auth-required");
+      if (reason) this.message("info", reason);
+    },
+
+    hide() {
+      const gate = $("authGate");
+      const app = $("app");
+      if (gate) gate.hidden = true;
+      if (app) app.removeAttribute("aria-hidden");
+      document.body.classList.remove("auth-required");
+    },
+
+    async submit(e) {
+      e.preventDefault();
+      const email = ($("authEmail")?.value || "").trim();
+      const password = $("authPassword")?.value || "";
+      const username = ($("authUsername")?.value || "").trim();
+      if (!email || !password) return this.message("error", "Email and password are required.");
+      if (password.length < 6) return this.message("error", "Password must be at least 6 characters.");
+
+      const btn = $("authSubmitBtn");
+      const label = btn?.textContent;
+      if (btn) { btn.disabled = true; btn.textContent = "Please wait…"; }
+      this.message("error", "");
+      try {
+        if (this.mode === "signup") {
+          const result = await window.AppAuth.signUp(email, password, username || undefined);
+          if (result.needsConfirmation) {
+            this.message("info", "Check your email to confirm the account, then sign in.");
+            this.setMode("signin");
+            return;
+          }
+          await this.afterAuth();
+        } else {
+          await window.AppAuth.signIn(email, password);
+          await this.afterAuth();
+        }
+      } catch (err) {
+        this.message("error", err.message || "Authentication failed.");
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = label || "Sign in"; }
+      }
+    },
+
+    async forgot() {
+      const email = ($("authEmail")?.value || "").trim();
+      if (!email) return this.message("error", "Enter your email address first.");
+      try {
+        await window.AppAuth.resetPassword(email);
+        this.message("info", "Password reset link sent. Check your email.");
+      } catch (err) {
+        this.message("error", err.message || "Could not send the reset link.");
+      }
+    },
+
+    async afterAuth() {
+      this.hide();
+      // Re-read everything from the database as the newly authenticated user.
+      state.snapshot = null;
+      state.sessionId = null;
+      state.txOffset = 0;
+      await loadState().catch((err) => toast(err.message || "Failed to load your data.", "error"));
+      await loadHealth().catch(() => {});
+      connectEvents();
+    },
+  };
+  window.AppShell = {
+    onUnauthorized: () => AuthGate.show("Your session expired. Please sign in again."),
+  };
+
   async function boot() {
     bindNav();
     bindActions();
@@ -589,6 +831,24 @@
     });
     bindClaimLab();
     startClock();
+
+    // Authentication is decided by the server, not by hiding a button.
+    const auth = window.AppAuth ? await window.AppAuth.init() : { authenticated: true, configured: false };
+    if (auth.configured) {
+      AuthGate.mount();
+      if (!auth.authenticated) {
+        AuthGate.show();
+        $("envAuthMode").textContent = "Supabase (signed out)";
+        return;
+      }
+      $("envAuthMode").textContent = "Supabase";
+      $("envSupabase").textContent = "Yes";
+      $("envPersistence").textContent = "Supabase Postgres (RLS)";
+      window.AppAuth.onChange((next) => {
+        if (!next.authenticated) AuthGate.show("Signed out.");
+      });
+    }
+
     await loadState().catch((e) => { toast(e.message || "Failed to load state.", "error"); });
     await loadHealth().catch(() => {});
     connectEvents();

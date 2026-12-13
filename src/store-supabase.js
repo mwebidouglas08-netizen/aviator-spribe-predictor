@@ -1,4 +1,4 @@
-﻿import { createClient } from "@supabase/supabase-js";
+import { createClient } from "@supabase/supabase-js";
 import { env, hasSupabasePublic } from "./env.js";
 import { roundMoney, nowIso } from "./utils.js";
 import crypto from "node:crypto";

@@ -1,4 +1,4 @@
-﻿-- 001_initial_schema.sql
+-- 001_initial_schema.sql
 -- Production schema for Aviator paper-trading simulator.
 -- Run in Supabase SQL editor or via migration tooling.
 

@@ -1,4 +1,4 @@
-﻿import crypto from "node:crypto";
+import crypto from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { env, hasSupabaseAdmin } from "./src/env.js";
 import { DEFAULT_CONFIG, validateConfig } from "./src/config.js";

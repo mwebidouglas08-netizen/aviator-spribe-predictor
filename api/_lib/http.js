@@ -1,4 +1,4 @@
-﻿export function json(res, status, data, headers = {}) {
+export function json(res, status, data, headers = {}) {
   res.status(status);
   res.setHeader("content-type", "application/json; charset=utf-8");
   res.setHeader("cache-control", "no-store");

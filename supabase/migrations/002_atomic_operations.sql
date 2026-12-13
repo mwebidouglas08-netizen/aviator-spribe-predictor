@@ -1,4 +1,4 @@
-﻿-- 002_atomic_operations.sql
+-- 002_atomic_operations.sql
 -- Atomic RPC helpers for bet placement and settlement.
 -- These run with the caller's auth.uid() and enforce ownership.
 

@@ -1,4 +1,4 @@
-﻿import { getSupabaseEnv, userClient } from "./auth.js";
+import { getSupabaseEnv, userClient } from "./auth.js";
 import { createClient } from "@supabase/supabase-js";
 
 const DEFAULT_CONFIG = {

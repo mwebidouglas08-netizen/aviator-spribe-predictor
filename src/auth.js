@@ -1,4 +1,4 @@
-﻿import { getSupabaseAnonClient, getSupabaseUserClient } from "./supabase.js";
+import { getSupabaseAnonClient, getSupabaseUserClient } from "./supabase.js";
 import { getBearerToken } from "./http.js";
 import { hasSupabasePublic } from "./env.js";
 

@@ -1,4 +1,4 @@
-﻿import { json, handleOptions, requireMethod, setCors, securityHeaders, errorJson } from "./_lib/http.js";
+import { json, handleOptions, requireMethod, setCors, securityHeaders, errorJson } from "./_lib/http.js";
 import { requireUser } from "./_lib/auth.js";
 
 export default async function handler(req, res) {

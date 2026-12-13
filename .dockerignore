@@ -1,0 +1,22 @@
+# Keep the runtime image small and free of secrets.
+node_modules
+npm-debug.log*
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+data
+test
+browser-tests
+test-results
+playwright-report
+.Vscode
+.vscode
+coverage
+*.md
+!README.md
+.github
+Dockerfile
+Dockerfile.worker
+docker-compose.yml

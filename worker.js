@@ -79,6 +79,21 @@ class LocalWorkerStoreAdapter {
 
 async function main() {
   const mode = hasSupabaseAdmin() ? "supabase" : "local";
+
+  // A production worker must never coordinate through a local JSON file.
+  //
+  // The file store has no cross-process locking, no fencing tokens that survive a
+  // restart, and no shared source of truth — so two workers, or a worker plus a
+  // redeploy, silently corrupt each other's state and duplicate settlements.
+  // Failing fast here is the only safe behaviour: an unconfigured worker should
+  // be loudly broken, not quietly wrong.
+  if (mode === "local" && process.env.NODE_ENV === "production") {
+    log("error", "refusing to start in production without Supabase admin credentials", {
+      hint: "Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY. Local JSON coordination is dev-only.",
+    });
+    process.exit(1);
+  }
+
   const store = mode === "supabase"
     ? new SupabaseWorkerStore()
     : new LocalWorkerStoreAdapter(LOCAL_COORDINATION_FILE);

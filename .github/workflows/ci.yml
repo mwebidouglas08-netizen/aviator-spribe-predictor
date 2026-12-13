@@ -10,7 +10,11 @@ jobs:
   test:
     name: Unit and browser tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The browser suite is dominated by the 100-button stress test, which cannot
+    # finish faster than 40s because the watcher enforces a 400ms click cooldown.
+    # A full run needs ~2-3 min locally and more on a cold runner; 20 minutes
+    # left too little margin when a runner was slow to start the web server.
+    timeout-minutes: 30
 
     steps:
       - name: Check out repository

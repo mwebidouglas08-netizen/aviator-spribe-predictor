@@ -37,6 +37,7 @@
         <div class="sidebar-version">v2.0.0</div>
       </div>
     </aside>
+    <div class="nav-backdrop" id="navBackdrop" hidden></div>
 
     <div class="shell">
       <header class="topbar">
@@ -88,11 +89,11 @@
           </div>
           <div class="panel">
             <div class="panel-head"><div><h2 class="panel-title">Balance Snapshot</h2><p class="panel-sub">Recent balance movement from persisted transaction history.</p></div><div class="panel-badge muted">SIMULATED</div></div>
-            <div class="chart-wrap" id="overviewChartWrap"><svg id="overviewBalanceChart" class="chart-svg" viewBox="0 0 800 220" preserveAspectRatio="none" role="img" aria-label="Balance history chart"></svg></div>
+            <div class="chart-wrap" id="overviewChartWrap"><svg id="overviewBalanceChart" class="chart-svg" viewBox="0 0 800 220" role="img" aria-label="Balance history chart"></svg></div>
           </div>
         </section>
 
-        <section class="view active" id="view-simulation">
+        <section class="view" id="view-simulation">
           <div class="grid-2 sim-grid">
             <div class="panel panel-live">
               <div class="panel-head"><div><h2 class="panel-title">Live Multiplier</h2><p class="panel-sub">Illustrative simulated round. No real market or Aviator feed.</p></div><div class="panel-badge" id="livePhaseBadge">IDLE</div></div>
@@ -144,7 +145,7 @@
           </div>
         </section>
 
-        <section class="view active" id="view-risk">
+        <section class="view" id="view-risk">
           <div class="grid-2">
             <div class="panel">
               <div class="panel-head"><div><h2 class="panel-title">Strategy &amp; Risk Controls</h2><p class="panel-sub">Server-validated configuration. Changes apply while simulation is stopped.</p></div></div>
@@ -183,7 +184,7 @@
           </div>
         </section>
 
-        <section class="view active" id="view-transactions">
+        <section class="view" id="view-transactions">
           <div class="panel">
             <div class="panel-head"><div><h2 class="panel-title">Transaction Ledger</h2><p class="panel-sub">Persisted paper-trading records for the current session.</p></div><div class="panel-actions-inline"><button class="btn btn-ghost btn-sm" id="exportJsonBtn">Export JSON</button></div></div>
             <div class="filters">
@@ -193,14 +194,15 @@
               <button class="btn btn-secondary btn-sm" id="txApplyBtn">Apply</button>
             </div>
             <div class="table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Type</th><th>Round</th><th>Amount</th><th>Multiplier</th><th>Net</th><th>Balance after</th><th>Outcome</th></tr></thead><tbody id="txTableBody"><tr><td colspan="8" class="empty-cell">No transactions yet.</td></tr></tbody></table></div>
+            <div class="table-hint" id="txTableHint" hidden>Swipe horizontally to see every column.</div>
             <div class="table-footer"><div class="muted small" id="txCount">0 records</div><div class="pager"><button class="btn btn-ghost btn-sm" id="txPrevBtn">Previous</button><span class="muted small" id="txPageInfo">Page 1</span><button class="btn btn-ghost btn-sm" id="txNextBtn">Next</button></div></div>
           </div>
         </section>
 
-        <section class="view active" id="view-analytics">
+        <section class="view" id="view-analytics">
           <div class="grid-2">
-            <div class="panel"><div class="panel-head"><div><h2 class="panel-title">Balance History</h2><p class="panel-sub">Simulated balance after each recorded event.</p></div></div><div class="chart-wrap"><svg id="analyticsBalanceChart" class="chart-svg" viewBox="0 0 800 260" preserveAspectRatio="none" role="img" aria-label="Balance history chart"></svg></div></div>
-            <div class="panel"><div class="panel-head"><div><h2 class="panel-title">Net Outcome Distribution</h2><p class="panel-sub">Settled win/loss counts for the current session.</p></div></div><div class="chart-wrap"><svg id="analyticsWinLossChart" class="chart-svg" viewBox="0 0 800 260" preserveAspectRatio="none" role="img" aria-label="Win loss chart"></svg></div></div>
+            <div class="panel"><div class="panel-head"><div><h2 class="panel-title">Balance History</h2><p class="panel-sub">Simulated balance after each recorded event.</p></div></div><div class="chart-wrap"><svg id="analyticsBalanceChart" class="chart-svg" viewBox="0 0 800 260" role="img" aria-label="Balance history chart"></svg></div></div>
+            <div class="panel"><div class="panel-head"><div><h2 class="panel-title">Net Outcome Distribution</h2><p class="panel-sub">Settled win/loss counts for the current session.</p></div></div><div class="chart-wrap"><svg id="analyticsWinLossChart" class="chart-svg" viewBox="0 0 800 260" role="img" aria-label="Win loss chart"></svg></div></div>
           </div>
           <div class="panel">
             <div class="panel-head"><div><h2 class="panel-title">Performance Summary</h2><p class="panel-sub">Derived from persisted simulation records.</p></div></div>
@@ -217,7 +219,7 @@
           </div>
         </section>
 
-        <section class="view active" id="view-claimlab">
+        <section class="view" id="view-claimlab">
           <div class="panel">
             <div class="panel-head"><div><h2 class="panel-title">Claim Watcher Test Lab</h2><p class="panel-sub">Local DOM observer test only. It observes elements inside this panel and does not interact with external websites.</p></div><div class="panel-badge muted">LOCAL ONLY</div></div>
             <div class="notice-box subtle"><strong>Scope restriction.</strong> The watcher is confined to the test area below. It cannot inspect, click, or automate OdiBet, Spribe, or any third-party site. Use it to validate MutationObserver behavior and click throttling.</div>
@@ -244,7 +246,7 @@
           </div>
         </section>
 
-        <section class="view active" id="view-settings">
+        <section class="view" id="view-settings">
           <div class="grid-2">
             <div class="panel">
               <div class="panel-head"><div><h2 class="panel-title">Application Health</h2><p class="panel-sub">Runtime status from local API.</p></div><button class="btn btn-ghost btn-sm" id="refreshHealthBtn">Refresh</button></div>
@@ -272,6 +274,7 @@
           <div class="panel">
             <div class="panel-head"><div><h2 class="panel-title">Recent Application Events</h2><p class="panel-sub">Structured event log from the application.</p></div></div>
             <div class="table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Level</th><th>Type</th><th>Message</th></tr></thead><tbody id="eventsTableBody"><tr><td colspan="4" class="empty-cell">No events yet.</td></tr></tbody></table></div>
+            <div class="table-hint" hidden>Swipe horizontally to see every column.</div>
           </div>
         </section>
       </main>

@@ -361,8 +361,12 @@
     }
     const pad = { l: Math.min(64, Math.max(44, Math.round(w * 0.13))), r: 12, t: 16, b: 24 };
     const vals = pts.map(p => Number(p[valueKey]));
-    const min = Math.min(...vals), max = Math.max(...vals);
-    const span = Math.max(1, max - min);
+    const rawMin = Math.min(...vals), rawMax = Math.max(...vals);
+    // A flat balance has zero range; pad it so the line sits mid-chart
+    // instead of collapsing onto an edge.
+    const pad0 = (rawMax - rawMin) < 0.01 ? Math.max(1, Math.abs(rawMax) * 0.02) : 0;
+    const min = rawMin - pad0, max = rawMax + pad0;
+    const span = Math.max(0.01, max - min);
     const x = (i) => pad.l + (i * (w - pad.l - pad.r) / Math.max(1, pts.length - 1));
     const y = (v) => pad.t + ((max - v) * (h - pad.t - pad.b) / span);
     const line = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${x(i).toFixed(1)} ${y(Number(p[valueKey])).toFixed(1)}`).join(" ");

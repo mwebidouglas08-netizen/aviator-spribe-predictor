@@ -138,12 +138,82 @@ for (const marker of [
   "/auth.js",
   "/supabase-state.js",
   "id=\"authGate\"",
+  'rel="manifest"',
+  "/startup.js",
+  "id=\"startupScreen\"",
+  "/pwa.js",
 ]) {
   if (!index.includes(marker)) {
     console.error(`Build check failed: index.html missing marker: ${marker}`);
     process.exit(1);
   }
 }
+// --- PWA assets ------------------------------------------------------------
+// An unparsable manifest or a missing icon makes the app silently
+// uninstallable, so treat these as build failures rather than warnings.
+const manifestPath = path.join(root, "public/manifest.webmanifest");
+if (!fs.existsSync(manifestPath)) {
+  problems.push("public/manifest.webmanifest is missing; the app would not be installable");
+} else {
+  let manifest = null;
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  } catch (error) {
+    problems.push(`public/manifest.webmanifest is not valid JSON: ${error.message}`);
+  }
+  if (manifest) {
+    for (const field of ["name", "short_name", "start_url", "display", "theme_color", "background_color"]) {
+      if (!manifest[field]) problems.push(`manifest is missing required field: ${field}`);
+    }
+    if (!Array.isArray(manifest.icons) || manifest.icons.length === 0) {
+      problems.push("manifest declares no icons; install prompts require at least a 192px and 512px icon");
+    } else {
+      const sizes = manifest.icons.map((i) => String(i.sizes || ""));
+      if (!sizes.some((s) => s.includes("192"))) problems.push("manifest has no 192x192 icon");
+      if (!sizes.some((s) => s.includes("512"))) problems.push("manifest has no 512x512 icon");
+      if (!manifest.icons.some((i) => String(i.purpose || "").includes("maskable"))) {
+        problems.push("manifest has no maskable icon; Android will letterbox the icon on the home screen");
+      }
+      for (const icon of manifest.icons) {
+        const rel = String(icon.src || "").replace(/^\//, "");
+        if (!rel) { problems.push("manifest icon entry has no src"); continue; }
+        const iconPath = path.join(root, "public", rel);
+        if (!fs.existsSync(iconPath)) {
+          problems.push(`manifest references a missing icon file: public/${rel}`);
+        } else if (fs.statSync(iconPath).size < 500) {
+          problems.push(`icon public/${rel} looks like an empty placeholder (${fs.statSync(iconPath).size} bytes)`);
+        }
+      }
+    }
+  }
+}
+
+// The service worker must exist and must never cache authenticated API traffic.
+const swPath = path.join(root, "public/service-worker.js");
+if (!fs.existsSync(swPath)) {
+  problems.push("public/service-worker.js is missing; offline support and installation would not work");
+} else {
+  const sw = fs.readFileSync(swPath, "utf8");
+  // Match the actual exclusion logic, not a mention of "/api/" in a comment.
+  // Both forms matter: the explicit pathname guard and the early return in the
+  // fetch handler that keeps API requests out of every cache path.
+  const excludesApi = /pathname\.startsWith\(\s*["']\/api\/["']\s*\)/.test(sw);
+  if (!excludesApi) {
+    problems.push("service-worker.js does not exclude /api/ requests from caching; authenticated responses must never be cached");
+  }
+  // A cacheable API route would defeat the guard above regardless.
+  if (/caches?\.open|cache\.put/.test(sw) && !excludesApi) {
+    problems.push("service-worker.js writes to a cache without excluding /api/");
+  }
+  if (!/caches\.keys\(\)/.test(sw)) {
+    problems.push("service-worker.js does not prune old caches; cache versioning would leak storage");
+  }
+}
+
+for (const asset of ["public/offline.html", "public/startup.js", "public/pwa.js"]) {
+  if (!fs.existsSync(path.join(root, asset))) problems.push(`${asset} is missing`);
+}
+
 // All configuration and secret-leak problems are reported together so one run
 // surfaces every issue rather than only the first.
 if (problems.length) {

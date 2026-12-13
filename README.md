@@ -24,8 +24,21 @@ npm run dev
 Run the tests:
 
 ```bash
-npm test
+npm test          # unit and configuration tests
+npm run test:browser   # Playwright: behaviour + responsive layout regression
 ```
+
+The browser suite needs a Playwright browser once per machine:
+
+```bash
+npx playwright install --with-deps chromium
+```
+
+`browser-tests/responsive.spec.js` drives nine viewports (320×640 up to
+1920×1080), asserts that no view can scroll the page horizontally or push an
+element outside the viewport, and writes a screenshot per viewport and view to
+`test-results/responsive-screenshots/`. Continuous integration runs the full
+suite on every pull request — see `.github/workflows/ci.yml`.
 
 ## Included
 

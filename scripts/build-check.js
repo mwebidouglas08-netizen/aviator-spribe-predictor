@@ -53,11 +53,27 @@ const config = JSON.parse(fs.readFileSync(path.join(root, "vercel.json"), "utf8"
 if ("version" in config) problems.push("vercel.json uses the deprecated top-level \"version\" property");
 if ("builds" in config) problems.push("vercel.json uses the deprecated \"builds\" property");
 if (config.outputDirectory !== "public") problems.push("vercel.json outputDirectory must be \"public\"");
-const hasApiRewrite = (config.rewrites || []).some((rule) =>
-  String(rule.source || "").includes("/api")
-);
-if (hasApiRewrite && !(config.rewrites || []).filter((r) => String(r.source || "").includes("/api")).every((r) => String(r.destination || "").startsWith("/api"))) {
-  problems.push("vercel.json rewrites an /api path to a non-API destination; API routes would be shadowed");
+
+// The dashboard "Node.js" preset treats the project as a single server-entrypoint
+// app: it ignores api/ zero-config detection and bundles one root entrypoint
+// instead. That is what made Vercel deploy public/app.js as the only function,
+// where it threw "ReferenceError: document is not defined". "framework: null"
+// selects the "Other" preset, which deploys public/ as static plus every
+// api/**/*.js file as its own Vercel Function.
+if (config.framework !== null) {
+  problems.push("vercel.json must set \"framework\": null (the \"Other\" preset) so api/**/*.js is deployed as Vercel Functions");
+}
+
+// The SPA fallback runs after the filesystem phase, so static assets are safe,
+// but an unguarded catch-all still rewrites /api/* to index.html when no
+// function matches. The rewrite must exclude the whole /api namespace.
+const spaFallback = (config.rewrites || []).find((rule) => String(rule.destination || "") === "/index.html");
+if (!spaFallback) {
+  problems.push("vercel.json is missing the /index.html SPA fallback rewrite");
+} else if (!String(spaFallback.source || "").includes("(?!api")) {
+  problems.push(
+    `vercel.json SPA fallback "${spaFallback.source}" does not exclude /api; API requests would be rewritten to index.html`
+  );
 }
 // HTTP header names are case-insensitive and Vercel accepts mixed case, so only
 // structural problems are treated as errors here.

@@ -600,6 +600,16 @@
   }
 
   // boot
+  // This file is browser-only. Guard the boot so that importing it in a
+  // non-browser runtime fails loudly with a clear message instead of a bare
+  // "ReferenceError: document is not defined" at module-evaluation time.
+  // (A Node builder once bundled this file as the deployed function entrypoint.)
+  if (typeof document === "undefined") {
+    throw new Error(
+      "public/app.js is browser-only and must not be loaded as a server entrypoint. " +
+      "Deploy api/**/*.js as the Vercel Functions and serve public/ as static output."
+    );
+  }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();

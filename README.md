@@ -101,3 +101,28 @@ must not be set there.
 The API layer expects the schema in `supabase/migrations/` (`simulation_sessions`,
 `simulation_bets`, `transactions`, ...). Apply those migrations to the target Supabase
 project before relying on production persistence.
+
+### Serverless endpoint coverage
+
+Only these routes are implemented as Vercel Functions under `api/`, and they work
+without a database:
+
+| Route | Function |
+|---|---|
+| `/api/health` | `api/health.js` |
+| `/api/me` | `api/me.js` |
+| `/api/public-config` | `api/public-config.js` |
+
+The dashboard calls these additional routes, which currently exist **only** in the
+local `server.js` process and therefore return 404 on Vercel:
+
+`/api/state`, `/api/transactions`, `/api/export`, `/api/events`,
+`/api/simulation/start`, `/api/simulation/stop`, `/api/simulation/pause`,
+`/api/simulation/reset`, `/api/simulation/config`, `/api/simulation/reconcile`.
+
+Because `/api/state` 404s, the deployed dashboard renders the Overview KPIs at
+`$0.00` and the Health panel falls back to "Degraded", even though the site and the
+three implemented endpoints are healthy. Full parity requires porting the simulation
+routes to Vercel Functions backed by the Supabase store (`src/store-supabase.js`,
+`src/session-service.js`); that is application work, not deployment configuration.
+`npm start` continues to provide the complete API locally.

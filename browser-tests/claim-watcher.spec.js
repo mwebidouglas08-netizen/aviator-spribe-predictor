@@ -240,7 +240,14 @@ test("does not process disabled buttons", async ({ page }) => {
     .toHaveText("Disabled claim");
 });
 test("processes 100 simulated buttons without losing events", async ({ page }) => {
-  test.setTimeout(60000);
+  // Timing budget, not a weaker assertion.
+  //
+  // The watcher enforces a 400ms minimum cooldown between clicks (a deliberate
+  // safety floor in the product). 100 buttons therefore cannot settle in less
+  // than 40s, which left this test within ~20s of its old 60s ceiling and made
+  // it the first casualty on slower CI runners. Every assertion below is
+  // unchanged; only the wall-clock allowance is realistic for 100 clicks.
+  test.setTimeout(150000);
 
   await page.locator("#claimCooldown").fill("400");
 
@@ -273,7 +280,7 @@ test("processes 100 simulated buttons without losing events", async ({ page }) =
     .toHaveText("100", { timeout: 10000 });
 
   await expect(page.locator("#claimClicked"))
-    .toHaveText("100", { timeout: 55000 });
+    .toHaveText("100", { timeout: 120000 });
 
   await expect(page.locator("#claimWaiting"))
     .toHaveText("0");
@@ -380,7 +387,10 @@ test("maintains correct counters after repeated DOM updates", async ({ page }) =
     .toHaveText("0");
 });
 test("releases temporary DOM elements after repeated create and clear cycles", async ({ page }) => {
-  test.setTimeout(60000);
+  // 30 create/claim/clear cycles, each gated by the watcher's 400ms cooldown:
+  // the loop has a ~12s floor locally and ran 18s here, so the old 60s ceiling
+  // left too little headroom on slower runners. Assertions are unchanged.
+  test.setTimeout(120000);
 
   for (let i = 0; i < 30; i++) {
     await page.locator("#addClaimButton").click();

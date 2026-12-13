@@ -1,0 +1,361 @@
+const $ = (id) => document.getElementById(id);
+let current = null;
+
+async function api(path, body) {
+  const response = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: body ? { "content-type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Request failed.");
+  return data;
+}
+
+function money(value) {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value ?? 0);
+}
+
+function render(state) {
+  current = state;
+  $("multiplier").textContent = `${(state.round?.multiplier ?? 1).toFixed(2)}x`;
+  $("roundPhase").textContent = state.round ? `Round ${state.round.roundId} Â· ${state.round.phase}` : "Waiting for simulation";
+  $("balance").textContent = money(state.balance);
+  $("net").textContent = money(state.stats.netProfit);
+  $("net").className = `value ${state.stats.netProfit >= 0 ? "positive" : "negative"}`;
+  $("settled").textContent = state.stats.settledBets;
+  $("winRate").textContent = `${state.stats.winRate}%`;
+  $("botStatus").textContent = state.botEnabled ? "BOT RUNNING" : "BOT STOPPED";
+  $("botStatus").className = `status ${state.botEnabled ? "on" : ""}`;
+  $("roundId").textContent = state.round?.roundId ?? "â€”";
+  $("phase").textContent = state.round?.phase ?? "IDLE";
+  $("losses").textContent = state.risk.consecutiveLosses;
+  $("bets").textContent = state.risk.sessionBets;
+  $("riskReason").textContent = state.risk.haltedReason || "Risk limits are active.";
+  $("activeBet").textContent = state.activeBet
+    ? `Round ${state.activeBet.roundId} Â· stake ${money(state.activeBet.amount)} Â· target ${state.activeBet.cashOutAt.toFixed(2)}x Â· current ${state.activeBet.currentMultiplier.toFixed(2)}x`
+    : "No active bet";
+  $("start").disabled = state.botEnabled;
+  $("stop").disabled = !state.botEnabled;
+
+  const settings = $("settings");
+  for (const [key, value] of Object.entries(state.config)) {
+    if (settings.elements[key]) settings.elements[key].value = value;
+  }
+
+  $("ledger").innerHTML = state.transactions.length ? state.transactions.map(tx => {
+    const amount = tx.amount ?? tx.credit ?? "";
+    const net = tx.net;
+    return `<tr>
+      <td>${new Date(tx.timestamp).toLocaleTimeString()}</td>
+      <td>${escapeHtml(tx.type)}</td>
+      <td>${tx.roundId ?? "â€”"}</td>
+      <td>${amount === "" ? "â€”" : money(amount)}</td>
+      <td>${tx.multiplier ? `${Number(tx.multiplier).toFixed(2)}x` : "â€”"}</td>
+      <td class="${net > 0 ? "positive" : net < 0 ? "negative" : ""}">${net === undefined ? "â€”" : money(net)}</td>
+      <td>${tx.balanceAfter === undefined ? "â€”" : money(tx.balanceAfter)}</td>
+    </tr>`;
+  }).join("") : '<tr><td colspan="7">No transactions yet.</td></tr>';
+
+  $("eventLog").innerHTML = state.history.map(item =>
+    `<div><span class="muted">${new Date(item.timestamp).toLocaleTimeString()}</span> Â· ${escapeHtml(item.message)}</div>`
+  ).join("");
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+}
+
+$("start").addEventListener("click", async () => { try { render(await api("/api/start", {})); } catch (e) { alert(e.message); } });
+$("stop").addEventListener("click", async () => { try { render(await api("/api/stop", {})); } catch (e) { alert(e.message); } });
+$("reset").addEventListener("click", async () => {
+  if (!confirm("Reset the paper ledger and start a new simulated session?")) return;
+  try { render(await api("/api/reset", {})); } catch (e) { alert(e.message); }
+});
+$("settings").addEventListener("submit", async event => {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(event.currentTarget).entries());
+  try { render(await api("/api/config", data)); alert("Settings saved."); }
+  catch (e) { alert(e.message); }
+});
+
+const events = new EventSource("/api/events");
+events.onmessage = event => render(JSON.parse(event.data));
+events.onerror = () => { $("roundPhase").textContent = "Connection interrupted; reconnectingâ€¦"; };
+api("/api/state").then(render).catch(error => alert(error.message));
+
+// Claim watcher test harness - local simulation only.
+(() => {
+  const root = $("claimTestArea");
+  const enabledInput = $("claimWatcherEnabled");
+
+  if (!root || !enabledInput || !window.MutationObserver) return;
+
+  const SELECTOR =
+    "button.btn.claim-btn.ng-star-inserted, div.btn.btn-success.btn-continue";
+
+  const processed = new WeakSet();
+  const pending = [];
+
+let observer = null;
+let enabled = false;
+let lastClick = 0;
+let timer = null;
+let lifecycleId = 0;
+
+  let detected = 0;
+  let clicked = 0;
+  let acknowledged = 0;
+
+  const cooldown = () =>
+    Math.max(400, Math.min(1000, Number($("claimCooldown").value) || 600));
+
+  function log(message) {
+    const box = $("claimEventLog");
+    const row = document.createElement("div");
+
+    row.textContent =
+      `${new Date().toLocaleTimeString()} â€” ${message}`;
+
+    box.prepend(row);
+
+    while (box.children.length > 15) {
+      box.lastElementChild.remove();
+    }
+  }
+
+  function update() {
+    $("claimDetected").textContent = detected;
+    $("claimClicked").textContent = clicked;
+
+    $("claimWaiting").textContent = pending.length;
+
+    $("claimWatcherStatus").textContent =
+      enabled ? "ON" : "OFF";
+
+    $("claimWatcherStatus").className =
+      enabled ? "watcher-on" : "";
+  }
+
+  function isDisabled(el) {
+    return el.disabled === true ||
+      el.getAttribute("aria-disabled") === "true" ||
+      el.classList.contains("is-disabled");
+  }
+
+  function schedule() {
+  if (!enabled || timer || pending.length === 0) return;
+
+  const currentLifecycle = lifecycleId;
+
+  const wait = Math.max(
+    0,
+    cooldown() - (Date.now() - lastClick)
+  );
+
+  timer = setTimeout(() => {
+    timer = null;
+
+    if (!enabled || currentLifecycle !== lifecycleId) {
+      return;
+    }
+
+    processNext();
+  }, wait);
+}
+
+function processNext() {
+  if (!enabled || pending.length === 0) {
+    update();
+    return;
+  }
+
+  const el = pending.shift();
+
+  if (!root.contains(el) || processed.has(el) || isDisabled(el)) {
+    update();
+    schedule();
+    return;
+  }
+
+  processed.add(el);
+
+  lastClick = Date.now();
+
+  const onClick = () => {
+    acknowledged++;
+    log("Simulator acknowledged the button click.");
+    update();
+  };
+
+  el.addEventListener("click", onClick, { once: true });
+
+  el.click();
+
+  clicked++;
+
+  log(`Automatic click dispatched: ${el.dataset.claimKind || "button"}.`);
+
+  update();
+  schedule();
+}
+  function detect(el) {
+    if (processed.has(el) || pending.includes(el) || isDisabled(el)) {
+      return;
+    }
+
+    detected++;
+    pending.push(el);
+
+    log(`Detected ${el.dataset.claimKind || "matching"} button.`);
+
+    update();
+    schedule();
+  }
+
+  function scan(node) {
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+
+    if (node.matches(SELECTOR)) {
+      detect(node);
+    }
+
+    node.querySelectorAll(SELECTOR).forEach(detect);
+  }
+
+function start() {
+  if (observer) return;
+
+  observer = new MutationObserver(mutations => {
+    for (const mutation of mutations) {
+      if (mutation.type === "childList") {
+        mutation.addedNodes.forEach(scan);
+      }
+
+      if (mutation.type === "attributes") {
+        const target = mutation.target;
+
+        if (target.matches?.(SELECTOR)) {
+          detect(target);
+        }
+      }
+    }
+  });
+
+  observer.observe(root, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["disabled", "aria-disabled", "class"]
+  });
+
+  root.querySelectorAll(SELECTOR).forEach(detect);
+
+  log("Watcher enabled.");
+  update();
+}
+  function stop() {
+  lifecycleId++;
+
+  observer?.disconnect();
+  observer = null;
+
+  if (timer !== null) {
+    clearTimeout(timer);
+    timer = null;
+  }
+
+  pending.length = 0;
+
+  log("Watcher disabled.");
+  update();
+}
+
+  // Watcher activation and deactivation.
+  enabledInput.addEventListener("change", event => {
+    enabled = event.target.checked;
+
+    if (enabled) {
+      start();
+    } else {
+      stop();
+    }
+
+    update();
+  });
+
+  // Create local simulated test buttons.
+  function addButton(kind) {
+    root.querySelector(".claim-empty")?.remove();
+
+    const el = document.createElement(
+      kind === "claim" ? "button" : "div"
+    );
+
+    el.className = kind === "claim"
+      ? "btn claim-btn ng-star-inserted simulated-claim"
+      : "btn btn-success btn-continue simulated-continue";
+
+    if (kind === "claim") {
+      el.type = "button";
+    } else {
+      el.setAttribute("role", "button");
+      el.setAttribute("tabindex", "0");
+    }
+
+    el.dataset.claimKind = kind;
+
+    el.textContent = kind === "claim"
+      ? "Claim simulated reward"
+      : "Continue simulation";
+
+    el.addEventListener("click", () => {
+      el.dataset.claimed = "true";
+      el.setAttribute("aria-disabled", "true");
+
+      el.textContent = kind === "claim"
+        ? "Claimed âœ“"
+        : "Continued âœ“";
+
+      log(`${kind} action completed.`);
+    }, { once: true });
+
+    root.append(el);
+
+    log(`Added simulated ${kind} button.`);
+  }
+
+  $("addClaimButton").addEventListener("click", () => {
+    addButton("claim");
+  });
+
+  $("addContinueButton").addEventListener("click", () => {
+    addButton("continue");
+  });
+
+  $("clearClaimLab").addEventListener("click", () => {
+    root.replaceChildren();
+
+    const empty = document.createElement("span");
+    empty.className = "claim-empty";
+    empty.textContent = "No test buttons yet.";
+
+    root.append(empty);
+
+    pending.length = 0;
+
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+
+    update();
+    log("Test area cleared.");
+  });
+
+  $("claimCooldown").addEventListener("change", update);
+
+  // Initialize dashboard counters and status.
+  update();
+
+})();

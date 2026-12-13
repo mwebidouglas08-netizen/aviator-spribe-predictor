@@ -1,0 +1,229 @@
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { DEFAULT_CONFIG, validateConfig } from "./src/config.js";
+import { Ledger } from "./src/ledger.js";
+import { RiskManager } from "./src/risk-manager.js";
+import { StrategyEngine } from "./src/strategy.js";
+import { SimulatedGameConnector } from "./src/simulator.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT || 3000);
+let config = { ...DEFAULT_CONFIG };
+const ledger = new Ledger(path.join(__dirname, "data", "ledger.json"), config.startingBalance);
+let risk = new RiskManager(config, ledger);
+let strategy = new StrategyEngine(config);
+let connector = new SimulatedGameConnector(config);
+let botEnabled = false;
+let activeBet = null;
+let lastEvent = "Ready. Simulation only.";
+let history = [];
+
+function addHistory(type, message, extra = {}) {
+  const item = { timestamp: new Date().toISOString(), type, message, ...extra };
+  history.unshift(item);
+  history = history.slice(0, 100);
+  lastEvent = message;
+  broadcast();
+}
+
+function broadcast() {
+  const payload = `data: ${JSON.stringify(snapshot())}\n\n`;
+  for (const client of clients) client.write(payload);
+}
+const clients = new Set();
+
+function snapshot() {
+  const l = ledger.snapshot();
+  const transactions = l.transactions;
+  const settled = transactions.filter(x => x.type === "BET_SETTLED");
+  const wins = settled.filter(x => (x.net ?? 0) > 0).length;
+  return {
+    mode: "SIMULATION ONLY",
+    botEnabled,
+    balance: l.balance,
+    initialBalance: l.initialBalance,
+    config,
+    risk: risk.stats(),
+    round: connector.publicRound(),
+    activeBet,
+    stats: {
+      totalTransactions: transactions.length,
+      settledBets: settled.length,
+      wins,
+      losses: settled.length - wins,
+      winRate: settled.length ? Math.round(wins / settled.length * 100) : 0,
+      netProfit: risk.stats().sessionNet
+    },
+    transactions: transactions.slice(0, 30),
+    history: history.slice(0, 20),
+    lastEvent
+  };
+}
+
+function resetConnector() {
+  connector.removeAllListeners();
+  connector = new SimulatedGameConnector(config);
+  connector.on("round", round => {
+    addHistory("round", `Round ${round.roundId} opened for betting.`);
+    if (botEnabled) attemptBet(round.roundId);
+  });
+  connector.on("phase", ({ phase, roundId }) => {
+    addHistory("phase", `Round ${roundId}: ${phase}.`);
+    if (phase === "ENDED" && activeBet?.roundId === roundId) settleLoss(roundId);
+  });
+  connector.on("multiplier", ({ roundId, multiplier }) => {
+    if (activeBet?.roundId !== roundId || activeBet.settled) return;
+    activeBet.currentMultiplier = multiplier;
+    if (botEnabled && multiplier >= activeBet.cashOutAt) settleWin(roundId, multiplier);
+    broadcast();
+  });
+  connector.on("crash", ({ roundId, crashAt }) => {
+    addHistory("crash", `Round ${roundId} ended at ${crashAt.toFixed(2)}x.`, { crashAt });
+  });
+}
+resetConnector();
+
+function attemptBet(roundId) {
+  if (!botEnabled || activeBet) return;
+  const decision = strategy.decide({
+    roundId,
+    balance: ledger.snapshot().balance,
+    risk: risk.canBet(config.betAmount)
+  });
+  if (decision.action !== "BET") {
+    addHistory("risk", `Bet skipped: ${decision.reason}`);
+    if (risk.stats().haltedReason) stopBot(risk.stats().haltedReason);
+    return;
+  }
+  try {
+    ledger.debit(decision.amount, { roundId, cashOutAt: decision.cashOutAt, simulated: true });
+    risk.onBet();
+    activeBet = {
+      roundId,
+      amount: decision.amount,
+      cashOutAt: decision.cashOutAt,
+      currentMultiplier: 1,
+      settled: false
+    };
+    addHistory("bet", `Paper bet of ${decision.amount.toFixed(2)} accepted for round ${roundId}.`, decision);
+  } catch (error) {
+    stopBot(error.message);
+  }
+}
+
+function settleWin(roundId, multiplier) {
+  if (!activeBet || activeBet.roundId !== roundId || activeBet.settled) return;
+  activeBet.settled = true;
+  const bet = activeBet;
+  const payout = Math.round(bet.amount * multiplier * 100) / 100;
+  const net = Math.round((payout - bet.amount) * 100) / 100;
+  ledger.credit(payout, { roundId, multiplier, amount: bet.amount, net, outcome: "WIN", simulated: true });
+  risk.onSettlement(net);
+  activeBet = null;
+  addHistory("win", `Paper cash-out confirmed at ${multiplier.toFixed(2)}x. Net: +${net.toFixed(2)}.`);
+  if (risk.stats().haltedReason) stopBot(risk.stats().haltedReason);
+}
+
+function settleLoss(roundId) {
+  if (!activeBet || activeBet.roundId !== roundId || activeBet.settled) return;
+  activeBet.settled = true;
+  const bet = activeBet;
+  const net = -bet.amount;
+  ledger.record("BET_SETTLED", {
+    roundId, amount: bet.amount, multiplier: null, net,
+    outcome: "LOSS", balanceAfter: ledger.snapshot().balance, simulated: true
+  });
+  risk.onSettlement(net);
+  activeBet = null;
+  addHistory("loss", `Round ${roundId} crashed before the configured cash-out. Net: ${net.toFixed(2)}.`);
+  if (risk.stats().haltedReason) stopBot(risk.stats().haltedReason);
+}
+
+function stopBot(reason = "Stopped by user.") {
+  botEnabled = false;
+  risk.stop(reason);
+  addHistory("stop", `Bot stopped: ${reason}`);
+}
+
+function sendJson(res, status, data) {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.end(JSON.stringify(data));
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = "";
+    req.on("data", chunk => { body += chunk; if (body.length > 1e6) reject(new Error("Request too large.")); });
+    req.on("end", () => {
+      try { resolve(body ? JSON.parse(body) : {}); }
+      catch { reject(new Error("Invalid JSON body.")); }
+    });
+    req.on("error", reject);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+  if (req.method === "GET" && url.pathname === "/api/state") return sendJson(res, 200, snapshot());
+  if (req.method === "GET" && url.pathname === "/api/events") {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+    res.write(`data: ${JSON.stringify(snapshot())}\n\n`);
+    clients.add(res);
+    req.on("close", () => clients.delete(res));
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/start") {
+    if (risk.stats().haltedReason && risk.stats().haltedReason !== "Stopped by user.") {
+      return sendJson(res, 409, { error: "Reset the session before restarting: " + risk.stats().haltedReason });
+    }
+    if (risk.stats().haltedReason === "Stopped by user.") risk.clear();
+    botEnabled = true;
+    addHistory("start", "Paper-trading bot started.");
+    if (!connector.running) connector.start();
+    return sendJson(res, 200, snapshot());
+  }
+  if (req.method === "POST" && url.pathname === "/api/stop") {
+    stopBot();
+    return sendJson(res, 200, snapshot());
+  }
+  if (req.method === "POST" && url.pathname === "/api/config") {
+    try {
+      if (botEnabled || connector.running) return sendJson(res, 409, { error: "Stop the simulation before changing settings." });
+      config = validateConfig(await readBody(req));
+      strategy = new StrategyEngine(config);
+      return sendJson(res, 200, snapshot());
+    } catch (error) { return sendJson(res, 400, { error: error.message }); }
+  }
+  if (req.method === "POST" && url.pathname === "/api/reset") {
+    if (botEnabled) return sendJson(res, 409, { error: "Stop the bot before resetting." });
+    connector.stop();
+    ledger.reset(config.startingBalance);
+    risk = new RiskManager(config, ledger);
+    activeBet = null;
+    history = [];
+    resetConnector();
+    addHistory("reset", "Simulation ledger reset.");
+    return sendJson(res, 200, snapshot());
+  }
+
+  const assetPath = url.pathname === "/" ? "/index.html" : url.pathname;
+  const fullPath = path.resolve(__dirname, "public", "." + assetPath);
+  if (!fullPath.startsWith(path.resolve(__dirname, "public") + path.sep)) return sendJson(res, 403, { error: "Forbidden" });
+  fs.readFile(fullPath, (error, content) => {
+    if (error) return sendJson(res, 404, { error: "Not found" });
+    const ext = path.extname(fullPath);
+    const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
+    res.writeHead(200, { "content-type": types[ext] || "application/octet-stream", "x-content-type-options": "nosniff" });
+    res.end(content);
+  });
+});
+
+server.listen(PORT, "127.0.0.1", () => {
+  console.log(`Aviator simulator dashboard: http://127.0.0.1:${PORT}`);
+  console.log("SIMULATION ONLY — no real account or real-money betting connection exists.");
+});
+
+process.on("SIGINT", () => { connector.stop(); server.close(() => process.exit(0)); });
+process.on("SIGTERM", () => { connector.stop(); server.close(() => process.exit(0)); });

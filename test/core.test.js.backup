@@ -1,0 +1,33 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { validateConfig } from "../src/config.js";
+import { StrategyEngine } from "../src/strategy.js";
+
+test("config rejects unsafe cash-out threshold", () => {
+  assert.throws(() => validateConfig({ cashOutAt: 1.001 }));
+});
+
+test("fixed strategy returns configured stake and target", () => {
+  const config = validateConfig({ betAmount: 12, cashOutAt: 2 });
+  const strategy = new StrategyEngine(config);
+  const decision = strategy.decide({ roundId: 7, balance: 100, risk: { allowed: true } });
+  assert.equal(decision.action, "BET");
+  assert.equal(decision.amount, 12);
+  assert.equal(decision.cashOutAt, 2);
+});
+
+test("conservative strategy caps stake at one percent of balance", () => {
+  const config = validateConfig({ strategy: "conservative", betAmount: 50 });
+  const decision = new StrategyEngine(config).decide({
+    roundId: 1, balance: 200, risk: { allowed: true }
+  });
+  assert.equal(decision.amount, 2);
+});
+
+test("strategy skips when risk manager blocks betting", () => {
+  const strategy = new StrategyEngine(validateConfig({}));
+  const decision = strategy.decide({
+    roundId: 1, balance: 100, risk: { allowed: false, reason: "Loss limit" }
+  });
+  assert.equal(decision.action, "SKIP");
+});

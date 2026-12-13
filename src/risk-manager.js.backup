@@ -1,0 +1,48 @@
+export class RiskManager {
+  constructor(config, ledger) {
+    this.config = config;
+    this.ledger = ledger;
+    this.consecutiveLosses = 0;
+    this.sessionBets = 0;
+    this.sessionNet = 0;
+    this.haltedReason = null;
+  }
+
+  canBet(amount) {
+    if (this.haltedReason) return { allowed: false, reason: this.haltedReason };
+    const balance = this.ledger.snapshot().balance;
+    if (this.sessionBets >= this.config.maxBetsPerSession) return this.#halt("Maximum bets per session reached.");
+    if (this.consecutiveLosses >= this.config.maxConsecutiveLosses) return this.#halt("Maximum consecutive losses reached.");
+    if (this.sessionNet <= -this.config.maxSessionLoss) return this.#halt("Session loss limit reached.");
+    if (this.sessionNet >= this.config.maxSessionProfit) return this.#halt("Session profit target reached.");
+    if (balance - amount < this.config.minBalanceReserve) return this.#halt("Minimum balance reserve would be breached.");
+    if (balance < amount) return this.#halt("Insufficient simulated balance.");
+    return { allowed: true };
+  }
+
+  onBet() { this.sessionBets += 1; }
+
+  onSettlement(net) {
+    this.sessionNet = Math.round((this.sessionNet + net) * 100) / 100;
+    this.consecutiveLosses = net < 0 ? this.consecutiveLosses + 1 : 0;
+    if (this.sessionNet <= -this.config.maxSessionLoss) this.#halt("Session loss limit reached.");
+    if (this.sessionNet >= this.config.maxSessionProfit) this.#halt("Session profit target reached.");
+    if (this.consecutiveLosses >= this.config.maxConsecutiveLosses) this.#halt("Maximum consecutive losses reached.");
+  }
+
+  #halt(reason) {
+    this.haltedReason = reason;
+    return { allowed: false, reason };
+  }
+
+  stop(reason = "Stopped by user.") { this.haltedReason = reason; }
+  clear() { this.haltedReason = null; }
+  stats() {
+    return {
+      sessionBets: this.sessionBets,
+      sessionNet: this.sessionNet,
+      consecutiveLosses: this.consecutiveLosses,
+      haltedReason: this.haltedReason
+    };
+  }
+}

@@ -1,0 +1,66 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+
+export class Ledger {
+  constructor(filePath, startingBalance) {
+    this.filePath = filePath;
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    this.state = this.#load(startingBalance);
+  }
+
+  #load(startingBalance) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.filePath, "utf8"));
+      if (Array.isArray(parsed.transactions) && Number.isFinite(parsed.balance)) return parsed;
+    } catch {}
+    return { balance: startingBalance, initialBalance: startingBalance, transactions: [] };
+  }
+
+  snapshot() {
+    return structuredClone(this.state);
+  }
+
+  record(type, details = {}) {
+    const transaction = {
+      id: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
+      type,
+      ...details
+    };
+    this.state.transactions.unshift(transaction);
+    this.state.transactions = this.state.transactions.slice(0, 5000);
+    this.#save();
+    return transaction;
+  }
+
+  debit(amount, details = {}) {
+    if (!Number.isFinite(amount) || amount <= 0 || amount > this.state.balance) {
+      throw new Error("Invalid debit or insufficient simulated balance.");
+    }
+    this.state.balance = round(this.state.balance - amount);
+    return this.record("BET_PLACED", { amount, balanceAfter: this.state.balance, ...details });
+  }
+
+  credit(amount, details = {}) {
+    if (!Number.isFinite(amount) || amount < 0) throw new Error("Invalid credit.");
+    this.state.balance = round(this.state.balance + amount);
+    return this.record("BET_SETTLED", { credit: amount, balanceAfter: this.state.balance, ...details });
+  }
+
+  reset(startingBalance) {
+    this.state = { balance: startingBalance, initialBalance: startingBalance, transactions: [] };
+    this.record("SESSION_RESET", { startingBalance });
+    this.#save();
+  }
+
+  #save() {
+    const temp = `${this.filePath}.tmp`;
+    fs.writeFileSync(temp, JSON.stringify(this.state, null, 2), { mode: 0o600 });
+    fs.renameSync(temp, this.filePath);
+  }
+}
+
+export function round(value) {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}

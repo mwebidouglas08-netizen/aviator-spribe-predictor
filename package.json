@@ -1,0 +1,25 @@
+﻿{
+  "name": "aviator-simulation-bot",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Production-ready Aviator-style paper-trading simulator with persistent risk controls, dashboard, and Vercel-compatible APIs.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test",
+    "test:browser": "playwright test",
+    "build": "node scripts/build-check.js",
+    "migrate:ledger": "node scripts/migrate-ledger-to-supabase.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
+  }
+}

@@ -1440,3 +1440,338 @@ body.auth-required .app { pointer-events: none; }
   .auth-gate { padding: 16px 12px; align-items: flex-start; }
   .auth-gate .auth-card { margin-top: 8vh; }
 }
+
+/* 24. Cinematic startup screen --------------------------------------------- */
+/* A staged reveal: background -> logo -> brand -> initialization.
+   Everything here is presentational; the app boots underneath regardless. */
+.startup {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
+  background: #070b10;
+  overflow: hidden;
+  transition: opacity 600ms cubic-bezier(0.4, 0, 0.2, 1),
+              visibility 600ms;
+}
+.startup.is-leaving { opacity: 0; visibility: hidden; pointer-events: none; }
+
+/* Stage 1: atmospheric lighting */
+.startup-glow {
+  position: absolute;
+  top: -30%;
+  left: 50%;
+  width: min(1100px, 160vw);
+  height: min(1100px, 160vw);
+  transform: translateX(-50%);
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(212, 168, 83, 0.13) 0%,
+    rgba(212, 168, 83, 0.05) 32%,
+    transparent 62%
+  );
+  animation: startupGlow 3.2s ease-out forwards;
+  opacity: 0;
+  pointer-events: none;
+}
+@keyframes startupGlow {
+  from { opacity: 0; transform: translateX(-50%) scale(0.86); }
+  to   { opacity: 1; transform: translateX(-50%) scale(1); }
+}
+
+/* Very fine grain to stop the gradient banding on cheap panels. */
+.startup-noise {
+  position: absolute;
+  inset: 0;
+  opacity: 0.035;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.startup-inner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  max-width: 460px;
+  width: 100%;
+}
+
+/* Stage 2: logo reveal */
+.startup-mark {
+  width: 128px;
+  height: 128px;
+  margin-bottom: 26px;
+  opacity: 0;
+  transform: scale(0.9);
+  animation: startupMark 900ms cubic-bezier(0.16, 1, 0.3, 1) 120ms forwards;
+}
+@keyframes startupMark {
+  to { opacity: 1; transform: scale(1); }
+}
+.startup-path {
+  stroke-dasharray: 260;
+  stroke-dashoffset: 260;
+  animation: startupDraw 1000ms cubic-bezier(0.65, 0, 0.35, 1) 480ms forwards;
+}
+@keyframes startupDraw { to { stroke-dashoffset: 0; } }
+.startup-base {
+  opacity: 0;
+  animation: startupFade 500ms ease-out 1150ms forwards;
+}
+.startup-dot {
+  opacity: 0;
+  transform-origin: 108px 96px;
+  animation: startupDot 600ms cubic-bezier(0.34, 1.56, 0.64, 1) 1280ms forwards;
+}
+@keyframes startupFade { to { opacity: 0.4; } }
+@keyframes startupDot {
+  0%   { opacity: 0; transform: scale(0.2); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+/* Stage 3: brand presentation */
+.startup-title {
+  margin: 0;
+  font-size: clamp(1.25rem, 4.6vw, 1.6rem);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: #eef2f7;
+  opacity: 0;
+  transform: translateY(10px);
+  animation: startupRise 700ms cubic-bezier(0.16, 1, 0.3, 1) 820ms forwards;
+}
+.startup-tagline {
+  margin: 9px 0 0;
+  font-size: clamp(0.75rem, 2.9vw, 0.8125rem);
+  letter-spacing: 0.02em;
+  color: #8a97a8;
+  opacity: 0;
+  transform: translateY(8px);
+  animation: startupRise 700ms cubic-bezier(0.16, 1, 0.3, 1) 960ms forwards;
+}
+@keyframes startupRise {
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Stage 4: initialization — real steps, not a fake percentage */
+.startup-steps {
+  list-style: none;
+  margin: 30px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  opacity: 0;
+  animation: startupFade 450ms ease-out 1080ms forwards;
+}
+.startup-steps li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #5c6a7b;
+  transition: color 300ms ease;
+}
+.startup-steps li::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #33404f;
+  transition: background 300ms ease, box-shadow 300ms ease;
+}
+.startup-steps li.is-done { color: #9aa8b8; }
+.startup-steps li.is-done::before {
+  background: var(--gold);
+  box-shadow: 0 0 8px rgba(212, 168, 83, 0.55);
+}
+
+/* Honest indeterminate indicator: three drifting dots, no percentage. */
+.startup-indicator {
+  display: flex;
+  gap: 6px;
+  margin: 26px 0 0;
+  opacity: 0;
+  animation: startupFade 400ms ease-out 1600ms forwards;
+}
+.startup-indicator span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--gold);
+  opacity: 0.28;
+  animation: startupPulse 1.35s ease-in-out infinite;
+}
+.startup-indicator span:nth-child(2) { animation-delay: 0.18s; }
+.startup-indicator span:nth-child(3) { animation-delay: 0.36s; }
+@keyframes startupPulse {
+  0%, 100% { opacity: 0.2; transform: translateY(0); }
+  50%      { opacity: 0.95; transform: translateY(-2px); }
+}
+
+.startup-note {
+  margin: 13px 0 0;
+  font-size: 0.6875rem;
+  color: #64717f;
+  min-height: 1.1em;
+  transition: color 250ms ease;
+}
+.startup-note.is-error { color: #ff9b9b; }
+
+.startup-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 18px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.startup-foot {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  margin: 0;
+  font-size: 0.625rem;
+  letter-spacing: 0.04em;
+  color: #3f4a57;
+  opacity: 0;
+  animation: startupFade 600ms ease-out 1800ms forwards;
+}
+
+/* The shell is inert while the curtain is up, but still fully laid out. */
+body.startup-active { overflow: hidden; }
+body.startup-active .app { pointer-events: none; }
+
+/* Reduced motion: no staged reveal, no drift. Legible and brief. */
+@media (prefers-reduced-motion: reduce) {
+  .startup, .startup-glow, .startup-mark, .startup-path, .startup-base,
+  .startup-dot, .startup-title, .startup-tagline, .startup-steps,
+  .startup-indicator, .startup-indicator span, .startup-foot {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+  .startup { transition: opacity 120ms linear; }
+}
+
+/* 25. PWA: offline banner, update bar, install state ----------------------- */
+.offline-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 300;
+  padding: calc(8px + env(safe-area-inset-top)) 16px 8px;
+  background: #7a3b12;
+  color: #ffe6c7;
+  font-size: 0.75rem;
+  text-align: center;
+  line-height: 1.45;
+}
+.offline-banner[hidden] { display: none; }
+body.is-offline .app { padding-top: 34px; }
+
+.pwa-update-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 320;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(480px, calc(100vw - 24px));
+  padding: 10px 12px 10px 16px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
+  font-size: 0.8125rem;
+  color: var(--text);
+}
+.pwa-update-dismiss {
+  appearance: none;
+  background: none;
+  border: 0;
+  color: var(--text-dim);
+  font-size: 1.125rem;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+.pwa-update-dismiss:hover { color: var(--text); }
+
+/* Installed (standalone) mode: honour safe areas, drop browser chrome gaps. */
+@media (display-mode: standalone) {
+  body {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    overscroll-behavior-y: contain;
+  }
+  .footer { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+}
+
+/* 26. Offline fallback page ------------------------------------------------ */
+.offline-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0;
+  padding: 24px 18px;
+  background: var(--bg-deep);
+  font-family: var(--font-sans, system-ui, sans-serif);
+}
+.offline-card {
+  max-width: 400px;
+  text-align: center;
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 28px 22px;
+}
+.offline-card h1 { margin: 16px 0 6px; font-size: 1.125rem; color: var(--text); }
+.offline-sub { margin: 0 0 14px; font-size: 0.8125rem; color: var(--text-dim); }
+.offline-note { margin: 0 0 20px; font-size: 0.75rem; line-height: 1.6; color: var(--text-dim); opacity: 0.85; }
+.offline-status { margin: 12px 0 0; font-size: 0.75rem; color: var(--gold); min-height: 1.1em; }
+
+/* 27. Worker-state pill ----------------------------------------------------- */
+/* Distinguishes "running in the database" from "a worker is actually executing",
+   so the dashboard never implies activity that isn't happening. */
+.worker-pill { max-width: 320px; overflow: hidden; }
+.worker-state {
+  font-size: 0.6875rem;
+  letter-spacing: 0.03em;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-block;
+  max-width: 100%;
+}
+.worker-state.on   { color: #6ee7a8; }
+.worker-state.warn { color: var(--gold); }
+.worker-state.bad  { color: #ff9b9b; }
+
+@media (max-width: 640px) {
+  .worker-pill { display: none; } /* implied by the status pill + toast on small screens */
+}
+
+/* 28. Global [hidden] guard ------------------------------------------------- */
+/* Any rule that sets `display` on an element overrides the UA stylesheet's
+   `[hidden] { display: none }`, so `hidden` silently stops working. That caused
+   the startup error buttons to appear during a successful boot. This makes
+   `hidden` authoritative for every element in the app. */
+[hidden] { display: none !important; }

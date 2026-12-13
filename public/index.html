@@ -9,9 +9,65 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Aviator Sim">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="color-scheme" content="dark">
   <link rel="stylesheet" href="/styles.css">
 </head>
-<body>
+<body class="startup-active">
+  <!-- Cinematic startup curtain. Removed from the DOM once initialization
+       completes (or the safety deadline fires). It is presentational only and
+       never blocks the app behind it. -->
+  <div class="startup" id="startupScreen" role="status" aria-live="polite" aria-label="Loading application">
+    <div class="startup-glow" aria-hidden="true"></div>
+    <div class="startup-noise" aria-hidden="true"></div>
+    <div class="startup-inner">
+      <div class="startup-mark">
+        <svg viewBox="0 0 128 128" width="128" height="128" aria-hidden="true">
+          <defs>
+            <linearGradient id="startupGold" x1="0" y1="1" x2="1" y2="0">
+              <stop offset="0" stop-color="#B8893B"/><stop offset="1" stop-color="#EBCE85"/>
+            </linearGradient>
+          </defs>
+          <path class="startup-path" d="M20 92 L44 34 L64 70 L78 48 L108 96"
+                fill="none" stroke="url(#startupGold)" stroke-width="4"
+                stroke-linecap="round" stroke-linejoin="round"/>
+          <path class="startup-base" d="M20 104 L108 104" stroke="#D4A853"
+                stroke-width="2.5" stroke-linecap="round" opacity="0.4"/>
+          <circle class="startup-dot" cx="108" cy="96" r="4.5" fill="#F0D590"/>
+        </svg>
+      </div>
+      <h1 class="startup-title">Aviator Simulation Console</h1>
+      <p class="startup-tagline">Precision paper trading, risk-managed by design.</p>
+
+      <ul class="startup-steps" aria-hidden="true">
+        <li data-startup-step="config">Runtime configuration</li>
+        <li data-startup-step="auth">Secure session</li>
+        <li data-startup-step="state">Simulation state</li>
+      </ul>
+
+      <div class="startup-indicator" id="startupIndicator" aria-hidden="true">
+        <span></span><span></span><span></span>
+      </div>
+      <p class="startup-note" id="startupNote">Initializing console…</p>
+
+      <div class="startup-actions" id="startupActions" hidden>
+        <button type="button" class="btn btn-primary" id="startupRetry" hidden>Retry</button>
+        <button type="button" class="btn btn-ghost" id="startupContinue" hidden>Continue anyway</button>
+      </div>
+      <p class="startup-foot">Simulated credits only · Not affiliated with Aviator, Spribe or OdiBet</p>
+    </div>
+  </div>
+
+  <div id="offlineBanner" class="offline-banner" hidden role="status">
+    <span>You're offline. Showing last loaded layout; balance and status will refresh when the connection returns.</span>
+  </div>
+
   <div class="app" id="app">
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-brand">
@@ -52,6 +108,7 @@
         </div>
         <div class="topbar-right">
           <div class="topbar-pill sim-pill" id="simStatusPill"><span class="pill-dot" id="simStatusDot"></span><span id="simStatusText">STOPPED</span></div>
+          <div class="topbar-pill worker-pill" id="workerStatusPill" title="Whether a worker process is actually executing this session"><span class="worker-state" id="workerStateText">Worker idle</span></div>
           <div class="topbar-pill muted-pill" id="clockPill">--:--:--</div>
           <div class="user-chip" id="userChip" title="Local session"><span class="user-avatar">L</span><span class="user-label" id="userLabel">Local Mode</span></div>
         </div>
@@ -266,6 +323,8 @@
                 <div class="health-row"><span>Supabase configured</span><strong id="envSupabase">No (local JSON store)</strong></div>
                 <div class="health-row"><span>Vercel-ready UI/API</span><strong>Yes</strong></div>
                 <div class="health-row"><span>Data persistence</span><strong id="envPersistence">Local JSON (dev)</strong></div>
+                <div class="health-row"><span>Installed app</span><strong id="pwaInstallStatus">Browser tab</strong></div>
+                <div class="health-row"><span>Install</span><strong><button type="button" class="btn btn-sm btn-ghost" id="installAppBtn" hidden>Install app</button></strong></div>
               </div>
               <div class="divider"></div>
               <div class="notice-box subtle"><strong>Production note.</strong> For Vercel production, configure Supabase env vars and run migrations. The local server uses a persistent JSON store for development and preserves existing ledger data. See README.md.</div>
@@ -322,8 +381,10 @@
     </div>
   </div>
   <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+  <script src="/startup.js"></script>
   <script src="/auth.js"></script>
   <script src="/supabase-state.js"></script>
+  <script src="/pwa.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

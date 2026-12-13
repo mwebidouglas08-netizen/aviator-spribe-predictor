@@ -1,4 +1,4 @@
-﻿import test from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { json, noContent } from "../src/http.js";
 import { EventEmitter } from "node:events";

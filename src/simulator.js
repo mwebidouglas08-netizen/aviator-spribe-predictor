@@ -1,4 +1,4 @@
-﻿import { EventEmitter } from "node:events";
+import { EventEmitter } from "node:events";
 import crypto from "node:crypto";
 
 export const ROUND_PHASES = Object.freeze({

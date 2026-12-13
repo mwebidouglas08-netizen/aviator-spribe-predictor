@@ -1,4 +1,4 @@
-﻿export function safeJsonParse(s, fallback = null) {
+export function safeJsonParse(s, fallback = null) {
   try { return JSON.parse(s); } catch { return fallback; }
 }
 

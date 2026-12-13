@@ -1,4 +1,4 @@
-﻿export function getEnv(name, { required = false, defaultValue = undefined } = {}) {
+export function getEnv(name, { required = false, defaultValue = undefined } = {}) {
   const value = process.env[name] ?? defaultValue;
   if (required && (value === undefined || value === "")) {
     throw new Error(`Missing required environment variable: ${name}`);

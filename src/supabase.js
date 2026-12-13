@@ -1,4 +1,4 @@
-﻿import { getEnv } from "./env.js";
+import { getEnv } from "./env.js";
 
 let _anon = null;
 let _admin = null;

@@ -1,4 +1,4 @@
-﻿-- 003_worker_coordination.sql
+-- 003_worker_coordination.sql
 -- Production worker coordination: workers, leases, command queue, fencing, events.
 -- Safe to run after 001/002. Uses short atomic SQL operations (no long-lived locks across HTTP).
 

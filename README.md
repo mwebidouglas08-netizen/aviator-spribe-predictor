@@ -64,3 +64,40 @@ The dashboard includes an isolated claim-watcher lab that reproduces the supplie
 
 For safety, the observer is scoped to the dashboard's local test area. It does not observe `document.documentElement`, run as a userscript, or interact with external websites or real Aviator controls. This feature only tests DOM mutation handling and simulated click events.
 "# aviator-spribe-predictor" 
+
+## Vercel deployment
+
+`vercel.json` is maintained BOM-free and strict JSON: `npm run build` validates it
+(as well as `package.json` and `package-lock.json`) before any deploy.
+
+| Setting | Value |
+|---|---|
+| Install command | `npm ci` (default) |
+| Build command | `npm run build` |
+| Output directory | `public` |
+| API functions | `api/**/*.js` (Node.js functions, `maxDuration` 10s) |
+
+The `api/` directory is deployed as Vercel serverless functions and is matched
+before the `/(.*)` → `/index.html` rewrite, so API requests are not swallowed by
+the SPA fallback. `server.js` is **only** for local development (`npm start`); it is
+not started on Vercel and nothing in the deployment depends on it running.
+
+### Environment variables
+
+Set these in the Vercel project (Production and Preview). None are committed to git.
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `SUPABASE_URL` | Production | Supabase project URL |
+| `SUPABASE_ANON_KEY` | Production | Supabase anon key (public by design; returned by `/api/public-config`) |
+| `SUPABASE_SERVICE_ROLE_KEY` | Admin scripts only | Server-side migrations; never sent to the browser |
+| `ALLOWED_ORIGIN` | Optional | Origin allowed for credentialed CORS. Leave unset to echo the caller's origin |
+
+Without `SUPABASE_URL` + `SUPABASE_ANON_KEY`, the API handlers run in `local` mode:
+`/api/health`, `/api/me` and `/api/public-config` respond 200 but persistence and
+authentication are inactive. `NODE_ENV`, `PORT` and `HOST` are managed by Vercel and
+must not be set there.
+
+The API layer expects the schema in `supabase/migrations/` (`simulation_sessions`,
+`simulation_bets`, `transactions`, ...). Apply those migrations to the target Supabase
+project before relying on production persistence.

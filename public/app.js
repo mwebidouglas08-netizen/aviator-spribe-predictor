@@ -1,4 +1,4 @@
-﻿/* Aviator Simulation Console - frontend */
+/* Aviator Simulation Console - frontend */
 (() => {
   const $ = (id) => document.getElementById(id);
   const $$ = (sel, root=document) => Array.from(root.querySelectorAll(sel));

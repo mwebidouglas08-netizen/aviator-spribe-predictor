@@ -1,4 +1,4 @@
-﻿export const DEFAULT_CONFIG = Object.freeze({
+export const DEFAULT_CONFIG = Object.freeze({
   startingBalance: 1000,
   betAmount: 10,
   cashOutAt: 1.8,

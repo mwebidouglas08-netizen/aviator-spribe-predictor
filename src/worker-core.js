@@ -1,4 +1,4 @@
-﻿import crypto from "node:crypto";
+import crypto from "node:crypto";
 import { roundMoney } from "./utils.js";
 import { DEFAULT_CONFIG, validateConfig } from "./config.js";
 import { StrategyEngine } from "./strategy.js";

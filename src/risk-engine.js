@@ -1,4 +1,4 @@
-﻿import { roundMoney } from "./utils.js";
+import { roundMoney } from "./utils.js";
 
 export function evaluateRisk({ session, config, amount }) {
   if (!session) return { allowed: false, reason: "No active session." };

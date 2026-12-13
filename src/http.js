@@ -1,4 +1,4 @@
-﻿import crypto from "node:crypto";
+import crypto from "node:crypto";
 
 export function canWriteHeaders(res) {
   return Boolean(res) && !res.writableEnded && !res.headersSent && !res.destroyed;

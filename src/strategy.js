@@ -1,4 +1,4 @@
-﻿export class StrategyEngine {
+export class StrategyEngine {
   constructor(config) { this.config = config; }
 
   decide({ roundId, balance, risk, config = this.config }) {

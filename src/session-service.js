@@ -1,4 +1,4 @@
-﻿import { DEFAULT_CONFIG, validateConfig } from "./config.js";
+import { DEFAULT_CONFIG, validateConfig } from "./config.js";
 import { roundMoney, nowIso } from "./utils.js";
 import { StrategyEngine } from "./strategy.js";
 import { SimulatedGameConnector, ROUND_PHASES } from "./simulator.js";

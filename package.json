@@ -10,7 +10,9 @@
     "test": "node --test",
     "test:browser": "playwright test",
     "build": "node scripts/build-check.js",
-    "migrate:ledger": "node scripts/migrate-ledger-to-supabase.js"
+    "migrate:ledger": "node scripts/migrate-ledger-to-supabase.js",
+    "worker": "node worker.js",
+    "worker:status": "node scripts/worker-status.js"
   },
   "engines": {
     "node": ">=20"

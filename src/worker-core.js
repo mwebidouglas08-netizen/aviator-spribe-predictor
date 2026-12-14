@@ -58,3 +58,22 @@ export function normalizeSessionConfig(session) {
     return validateConfig({ ...DEFAULT_CONFIG });
   }
 }
+
+/**
+ * Plan a long blocking wait into lease-renewal slices.
+ *
+ * The worker's betting window can be 15s at speed 0.25 (= 60s) against a default
+ * 30s lease TTL. A single uninterruptible sleep lets the lease expire, so a second
+ * worker can claim the session while the first is still mid-round. Renewing in
+ * slices of TTL/3 keeps ownership continuous.
+ *
+ * Returns { sliceMs, slices } for a total of ms.
+ */
+export function planLeaseSlices(ms, ttlSeconds) {
+  const total = Math.max(0, Math.floor(Number(ms) || 0));
+  const sliceMs = Math.max(250, Math.floor((Math.max(1, Number(ttlSeconds) || 1) * 1000) / 3));
+  if (total === 0) return { sliceMs, slices: 0, renewals: 0 };
+  // Renewals happen *between* slices, so the last chunk needs no renewal after it.
+  const slices = Math.ceil(total / sliceMs);
+  return { sliceMs, slices, renewals: Math.max(0, slices - 1) };
+}

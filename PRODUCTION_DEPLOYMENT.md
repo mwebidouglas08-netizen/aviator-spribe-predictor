@@ -205,7 +205,31 @@ docker compose up --build
 ### Verifying the worker is actually live
 
 Source code existing is not deployment. A worker is live only when the database
-shows a heartbeat. Run:
+shows a recent heartbeat — the hosting dashboard will happily show a green service
+whose process is crashing on boot.
+
+Use the committed checker, which reads authoritative state and fails closed:
+
+```bash
+SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... npm run worker:status
+```
+
+It prints a verdict plus each worker's heartbeat age:
+
+```
+Worker status: NOT LIVE
+  checked:        2026-12-14T07:00:00.000Z
+  stale after:    90s without a heartbeat
+  worker rows:    0
+  live workers:   0
+  active leases:  0
+```
+
+Exit codes make it usable in scripts and CI: `0` live, `1` no live worker,
+`2` cannot determine (missing configuration or the database is unreachable — it
+will never report `0` in that case). `--json` emits the same report as JSON.
+
+The equivalent SQL, if you prefer the dashboard:
 
 ```sql
 select id, name, status, last_heartbeat_at
@@ -218,8 +242,52 @@ from public.session_leases
 where expires_at > now();
 ```
 
-If `worker_nodes` has no recent `last_heartbeat_at`, the worker is **not** running
-regardless of what the host dashboard says.
+If `worker_nodes` has no row whose `last_heartbeat_at` is within ~90s, the worker
+is **not** running.
+
+### Remaining step to make the bot operational
+
+Everything required is committed and tested; what is missing is a host and a
+credential, both of which only the project owner can supply:
+
+1. **A persistent host** — Railway (`railway.toml`), any Docker host
+   (`Dockerfile.worker`), or a small VM. Not Vercel: the worker holds leases and
+   timers, which serverless functions cannot do.
+2. **`SUPABASE_SERVICE_ROLE_KEY`** as a secret on that host, plus `SUPABASE_URL`.
+   This key is deliberately *not* stored in Vercel or in this repository, and it
+   was not written into any file during this work.
+
+Then deploy and gate on `npm run worker:status` exiting `0`. Until that happens
+the worker is **implemented and tested but not deployed**, and the dashboard will
+correctly keep showing the worker as unavailable rather than pretending a
+simulation is running.
+
+### Worker defects found and fixed (verified locally)
+
+These were found by **running the worker** against a seeded session, not by
+reading it. All three would have broken the worker in production.
+
+| # | Defect | Effect | Fix |
+|---|--------|--------|-----|
+| 1 | `sleep()` used but never imported | `ReferenceError` on the first heartbeat/poll/round; the process died before registering. **This is why `worker_nodes` has always been empty — the worker could not start at all.** | Import `sleep` from `src/utils.js`. |
+| 2 | Interrupted rounds settled as losses | Any still-open bet was booked as `LOSS` whenever the multiplier loop exited — including worker shutdown, stop, and lease loss. Reproduced: a round recorded as ending at `2.25x` had its `1.8x` bet settled as a loss. | Park the bet as `needs_reconciliation` with the interruption reason; never infer the outcome. |
+| 3 | Invalid round phase | The new interrupted-round path used a phase Postgres rejects (`simulation_rounds_phase_check` allows only `BETTING/RUNNING/ENDED/STOPPED/ERROR`). Passing against the local JSON store, throwing in production. | Use `ERROR` plus `metadata.interrupted`, guarded by a test that asserts every emitted phase is schema-valid. |
+
+Lease lapse was also fixed: the betting window can be `15000ms` at
+`simulationSpeed 0.25` (a 60s wait) against a default 30s lease TTL, so the lease
+could expire mid-round and let a second worker claim the session. Long waits are
+now sliced at TTL/3 with a renewal between slices.
+
+**Verified end to end in local coordination mode:** register → claim `START` →
+acquire lease → place bet → play rounds → settle win/loss → release lease.
+Interrupting mid-round parks the bet; a subsequent `RECONCILE` voids it and
+restores the balance (990 → 1000).
+
+These fixes are proven against the **local** coordination store. They have not
+yet executed against production Postgres, because that requires a deployed
+worker holding the service-role key (§3). The RPC names and argument names of
+all 16 worker→database calls were diffed against the live schema and match
+exactly.
 
 ### Restart behaviour
 
@@ -263,6 +331,31 @@ Fix: the test budget is now sized for the physics of the product
 (150 s test, 120 s assertion), and the CI job timeout went from 20 to 30 minutes.
 **No assertion was changed, weakened, or skipped** — only wall-clock allowances
 and explanatory comments. Full local run: 46/46 passed in 1.9 min.
+
+### A browser-suite failure mode that is not a regression
+
+When running the suite against an externally supplied Chromium (as in a sandbox),
+do **not** add `--single-process` to the launch args to work around missing system
+libraries. It produces a run where ~30 of 60 tests fail in ~2 ms each with:
+
+```
+Error: browserContext.newPage: Target page, context or browser has been closed
+```
+
+That is the browser tearing itself down between tests, not the application
+misbehaving. It is easy to mistake for a real regression because the failing tests
+are spread across unrelated specs and pass individually.
+
+Working launch args for such an environment:
+
+```
+executablePath: /tmp/chromium
+args: [--no-sandbox, --disable-dev-shm-usage, --disable-gpu]
+LD_LIBRARY_PATH=/tmp/al2023/lib
+```
+
+With those, the suite is **60/60 in 3.6 min**, reproducibly across consecutive
+runs. `playwright.local.config.js` is gitignored; recreate it with these values.
 
 ---
 

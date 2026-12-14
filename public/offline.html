@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0d1219">
+  <title>Offline · Aviator Simulation Console</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="offline-page">
+  <main class="offline-card">
+    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M4 16L10 6l4 7 2-3 4 6" stroke="#D4A853" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M4 19h16" stroke="#D4A853" stroke-width="1.2" stroke-linecap="round" opacity=".5"/>
+    </svg>
+    <h1>You're offline</h1>
+    <p class="offline-sub">The console needs a connection to load your simulation state.</p>
+    <p class="offline-note">
+      No simulation is running while you are disconnected. When the connection returns,
+      the dashboard reloads the authoritative state from the backend — it never shows
+      cached balances or figures.
+    </p>
+    <button type="button" class="btn btn-primary" id="offlineRetry">Retry connection</button>
+    <p class="offline-status" id="offlineStatus" role="status"></p>
+  </main>
+  <script>
+    // Honest connectivity reporting: only claim "back online" when the browser
+    // actually reports it, and verify with a real request before reloading.
+    (function () {
+      var btn = document.getElementById("offlineRetry");
+      var status = document.getElementById("offlineStatus");
+      function check() {
+        status.textContent = "Checking…";
+        fetch("/api/health", { cache: "no-store" })
+          .then(function (r) {
+            if (r.ok) { location.replace("/"); return; }
+            status.textContent = "Server is reachable but not healthy yet. Try again shortly.";
+          })
+          .catch(function () { status.textContent = "Still offline. Check your connection."; });
+      }
+      btn.addEventListener("click", check);
+      window.addEventListener("online", function () { status.textContent = "Connection restored."; check(); });
+    })();
+  </script>
+</body>
+</html>

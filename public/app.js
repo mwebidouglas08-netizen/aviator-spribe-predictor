@@ -149,12 +149,83 @@
     window.addEventListener("resize", () => { if (!mobileQuery()) closeDrawer({ restoreFocus: false }); });
   }
 
+  // The backend distinguishes more states than the original three-colour pill
+  // could express. In particular:
+  //   needs_reconciliation  the session is blocked pending a manual decision
+  //   worker_offline        the desired state is running but no lease holder exists
+  // Rendering either of those as a plain "RUNNING" would be a lie.
+  const STATUS_META = {
+    idle:       { label: "IDLE",        tone: "" },
+    pending:    { label: "STARTING",    tone: "warn" },
+    starting:   { label: "STARTING",    tone: "warn" },
+    running:    { label: "RUNNING",     tone: "on" },
+    paused:     { label: "PAUSED",      tone: "warn" },
+    stopping:   { label: "STOPPING",    tone: "warn" },
+    stopped:    { label: "STOPPED",     tone: "" },
+    halted:     { label: "HALTED",      tone: "bad" },
+    completed:  { label: "COMPLETED",   tone: "" },
+    failed:     { label: "FAILED",      tone: "bad" },
+    error:      { label: "ERROR",       tone: "bad" },
+    needs_reconciliation: { label: "NEEDS RECONCILIATION", tone: "bad" },
+  };
+
   function setStatusPill(status) {
     const dot = $("simStatusDot");
     const text = $("simStatusText");
-    const s = String(status || "stopped").toUpperCase();
-    text.textContent = s;
-    dot.className = "pill-dot " + (s === "RUNNING" ? "on" : s === "PAUSED" ? "warn" : s === "HALTED" ? "bad" : s === "ERROR" ? "bad" : "");
+    if (!dot || !text) return;
+    const key = String(status || "stopped").toLowerCase();
+    const meta = STATUS_META[key] || { label: key.toUpperCase(), tone: "" };
+    text.textContent = meta.label;
+    dot.className = "pill-dot " + meta.tone;
+    text.title = key === "needs_reconciliation"
+      ? "An interrupted round needs a manual reconciliation decision."
+      : "";
+  }
+
+  /**
+   * Report whether the worker is actually executing.
+   *
+   * A session can be "running" in the database while no worker process holds its
+   * lease, in which case nothing is happening. This surfaces that distinction
+   * instead of letting the dashboard imply activity that isn't occurring.
+   */
+  function renderWorkerState(snap) {
+    const el = $("workerStateText");
+    if (!el) return;
+    const worker = snap.worker || {};
+    const pending = snap.pendingCommand || null;
+    const status = String(snap.session?.status || "stopped").toLowerCase();
+
+    let label;
+    let tone = "";
+    if (pending) {
+      label = `Command queued (${String(pending.type || "").toLowerCase()}) — awaiting worker`;
+      tone = "warn";
+    } else if (worker.state === "online" || worker.state === "healthy") {
+      label = "Worker online";
+      tone = "on";
+    } else if (status === "running") {
+      label = "Running, but no worker heartbeat — sim is not executing";
+      tone = "bad";
+    } else if (worker.state === "offline" || worker.state === "stale") {
+      label = "Worker offline — controls will queue until it returns";
+      tone = "bad";
+    } else if (worker.state === "lease-expired") {
+      // The backend reports this when a lease existed but its TTL passed without a
+      // renewal, i.e. the worker died or was stopped. That is not "idle": idle means
+      // nothing was ever asked of a worker. Saying "Worker idle" here would hide a
+      // worker that stopped mid-session.
+      label = "Worker stopped responding — last lease expired";
+      tone = "bad";
+    } else if (worker.heartbeatAt && !worker.workerId) {
+      // A heartbeat with no current lease: it has run before but is not claiming work.
+      label = "Worker idle (no active lease)";
+    } else {
+      label = "No worker has connected yet";
+      tone = "warn";
+    }
+    el.textContent = label;
+    el.className = "worker-state " + tone;
   }
 
   function renderSnapshot(snap) {
@@ -169,6 +240,7 @@
     const net = Number(s.sessionNet ?? stats.netProfit ?? 0);
     const status = (s.status || "stopped").toLowerCase();
     setStatusPill(status);
+    renderWorkerState(snap);
 
     $("kpiBalance").textContent = money(bal);
     $("kpiBalanceMeta").textContent = `Initial ${money(init)}`;
@@ -651,14 +723,51 @@
     });
     $("txPrevBtn").addEventListener("click", async () => { state.txOffset = Math.max(0, state.txOffset - state.txLimit); await loadTransactions().catch(e=>toast(e.message,"error")); });
     $("txNextBtn").addEventListener("click", async () => { state.txOffset += state.txLimit; await loadTransactions().catch(e=>toast(e.message,"error")); });
+    /**
+     * Export the user's own data.
+     *
+     * This used to call /api/export, which exists in server.js but has no Vercel
+     * function — so the button produced a 404 in production. It now composes the
+     * download from the same authenticated endpoints the UI already reads, which
+     * means it works identically in both runtimes and can only ever export the
+     * caller's own rows.
+     */
     $("exportJsonBtn").addEventListener("click", async () => {
+      const btn = $("exportJsonBtn");
+      const original = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Exporting…";
       try {
-        const data = await api("/api/export");
-        const blob = new Blob([JSON.stringify(data, null, 2)], {type:"application/json"});
+        const [stateRes, historyRes] = await Promise.all([
+          api(`/api/state${state.sessionId ? `?sessionId=${encodeURIComponent(state.sessionId)}` : ""}`),
+          api(`/api/history?transactions=200&rounds=200&events=200${state.sessionId ? `&sessionId=${encodeURIComponent(state.sessionId)}` : ""}`),
+        ]);
+        const payload = {
+          exportedAt: new Date().toISOString(),
+          source: "aviator-simulation-console",
+          note: "Simulated credits only. No real-money data is included.",
+          user: stateRes?.data?.user ?? null,
+          session: stateRes?.data?.session ?? null,
+          stats: stateRes?.data?.stats ?? null,
+          config: stateRes?.data?.config ?? null,
+          transactions: historyRes?.data?.transactions ?? [],
+          rounds: historyRes?.data?.rounds ?? [],
+          events: historyRes?.data?.events ?? [],
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], {type:"application/json"});
         const url = URL.createObjectURL(blob);
-        const a = document.createElement("a"); a.href = url; a.download = `aviator-sim-export-${Date.now()}.json`; a.click();
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `aviator-sim-export-${Date.now()}.json`;
+        a.click();
         URL.revokeObjectURL(url);
-      } catch(e){ toast(e.message,"error"); }
+        toast("Export downloaded.", "info");
+      } catch(e){
+        toast(e.message || "Export failed.", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = original;
+      }
     });
     $("refreshHealthBtn").addEventListener("click", () => loadHealth().catch(e=>toast(e.message,"error")));
   }
@@ -670,6 +779,11 @@
 
   function connectEvents() {
     if (state.eventsSource) { try { state.eventsSource.close(); } catch {} }
+    state.eventsSource = null;
+    // Stop any polling fallback that was previously started. Without this, a
+    // session that first fell back to polling and later regained SSE would keep
+    // both the stream and the 2s poll running, doubling every refresh.
+    stopPolling();
     if (!("EventSource" in window)) { startPolling(); return; }
     const es = new EventSource("/api/events");
     state.eventsSource = es;
@@ -687,6 +801,12 @@
   function startPolling() {
     if (state.pollTimer) return;
     state.pollTimer = setInterval(() => { loadState().catch(()=>{}); }, 2000);
+  }
+
+  function stopPolling() {
+    if (!state.pollTimer) return;
+    clearInterval(state.pollTimer);
+    state.pollTimer = null;
   }
 
   function bindChartResize() {
@@ -820,6 +940,7 @@
   };
 
   async function boot() {
+    if (window.AppStartup) window.AppStartup.begin();
     bindNav();
     bindActions();
     bindChartResize();
@@ -832,25 +953,71 @@
     bindClaimLab();
     startClock();
 
+    const startup = window.AppStartup;
+    startup?.progress("config", "Configuration loaded.");
+
     // Authentication is decided by the server, not by hiding a button.
-    const auth = window.AppAuth ? await window.AppAuth.init() : { authenticated: true, configured: false };
+    // Each stage reports to the startup screen so its checklist reflects real
+    // work rather than a timer.
+    let auth;
+    try {
+      auth = window.AppAuth ? await window.AppAuth.init() : { authenticated: true, configured: false, ready: true };
+    } catch (error) {
+      // A failed auth bootstrap is a genuine initialization failure: say so
+      // instead of spinning forever.
+      startup?.fail("Could not verify your session. Check your connection and try again.");
+      return;
+    }
+
     if (auth.configured) {
       AuthGate.mount();
       if (!auth.authenticated) {
+        startup?.progress("auth", "Sign-in required.");
+        startup?.dismiss("signed-out");
         AuthGate.show();
         $("envAuthMode").textContent = "Supabase (signed out)";
         return;
       }
+      startup?.progress("auth", "Session verified.");
       $("envAuthMode").textContent = "Supabase";
       $("envSupabase").textContent = "Yes";
       $("envPersistence").textContent = "Supabase Postgres (RLS)";
       window.AppAuth.onChange((next) => {
-        if (!next.authenticated) AuthGate.show("Signed out.");
+        if (!next.authenticated) {
+          // Drop the live stream and any poller so a signed-out tab cannot keep
+          // receiving or re-requesting the previous user's session state.
+          if (state.eventsSource) { try { state.eventsSource.close(); } catch {} state.eventsSource = null; }
+          stopPolling();
+          state.snapshot = null;
+          state.sessionId = null;
+          AuthGate.show("Signed out.");
+        }
       });
+    } else {
+      startup?.progress("auth", "Local mode.");
     }
 
-    await loadState().catch((e) => { toast(e.message || "Failed to load state.", "error"); });
+    try {
+      await loadState();
+      startup?.progress("state", "State loaded.");
+    } catch (error) {
+      toast(error.message || "Failed to load state.", "error");
+      // The dashboard is still usable (controls will report their own errors),
+      // so don't trap the user behind the curtain — but do tell them why the
+      // figures are missing.
+      startup?.fail("Could not load your simulation state. The console is reachable but the data service is not.", { allowContinue: true });
+    }
+
     await loadHealth().catch(() => {});
+    startup?.dismiss("ready");
+
+    // Connectivity recovery: re-read authoritative state when the network
+    // returns, and never render cached figures as if they were live.
+    window.addEventListener("aviator:connectivity-restored", () => {
+      loadState().catch(() => {});
+      loadHealth().catch(() => {});
+    });
+
     connectEvents();
   }
 

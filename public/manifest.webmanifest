@@ -1,0 +1,50 @@
+{
+  "name": "Aviator Simulation Console",
+  "short_name": "Aviator Sim",
+  "description": "Aviator-style paper-trading simulator with risk controls, strategy management, analytics and worker-backed session state. Simulated credits only.",
+  "id": "/",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "theme_color": "#0d1219",
+  "background_color": "#0a0f15",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": ["finance", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Open dashboard",
+      "short_name": "Dashboard",
+      "url": "/#overview",
+      "description": "Jump to the balance and performance overview"
+    },
+    {
+      "name": "Live simulation",
+      "short_name": "Simulation",
+      "url": "/#simulation",
+      "description": "Open the live simulation controls"
+    }
+  ]
+}

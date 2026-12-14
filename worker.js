@@ -3,7 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { env, hasSupabaseAdmin } from "./src/env.js";
 import { DEFAULT_CONFIG, validateConfig } from "./src/config.js";
 import { SimulatedGameConnector } from "./src/simulator.js";
-import { evaluateRisk, normalizeSessionConfig } from "./src/worker-core.js";
+import { evaluateRisk, normalizeSessionConfig, planLeaseSlices } from "./src/worker-core.js";
 import { LocalWorkerCoordinationStore } from "./src/worker-coordination.js";
 import { roundMoney, nowIso } from "./src/utils.js";
 
@@ -258,6 +258,25 @@ async function main() {
     }
   }
 
+  // Lease-aware sleep. Long blocking waits (betting window up to 15s / speed 0.25 = 60s,
+  // plus the inter-round pause) outlive the default 30s lease TTL. Without renewing during
+  // the wait the lease expires, a second worker can claim the session mid-flight, and the
+  // session ends up with duplicate or conflicting rounds. Renew in slices of TTL/3 instead.
+  async function leaseAwareSleep(ms, { store, sessionId, workerId, fencingToken, controller }) {
+    const { sliceMs } = planLeaseSlices(ms, LEASE_TTL_SECONDS);
+    let remaining = Math.max(0, Number(ms) || 0);
+    while (remaining > 0) {
+      if (controller?.stop || stopping) break;
+      const chunk = Math.min(remaining, sliceMs);
+      await sleep(chunk);
+      remaining -= chunk;
+      if (remaining <= 0 || controller?.stop || stopping) break;
+      const renewed = await store.renewLease(sessionId, workerId, fencingToken, LEASE_TTL_SECONDS);
+      if (!renewed || !renewed.ok) return { ok: false, reason: renewed?.reason || "lease_renewal_failed" };
+    }
+    return { ok: true };
+  }
+
   async function executeOneRound({ store, workerId, sessionId, fencingToken, config, roundNumber, controller }) {
     const startedAt = nowIso();
     const crashAt = (() => {
@@ -271,8 +290,16 @@ async function main() {
     await store.upsertRound(sessionId, workerId, fencingToken, { roundNumber, phase: "BETTING", crashMultiplier: null, startedAt, endedAt: null, metadata: { simulated: true } });
     await store.recordEvent(sessionId, workerId, fencingToken, { eventType: "round_betting", level: "info", message: `Round ${roundNumber} betting opened.`, payload: { roundNumber }, roundNumber });
 
-    // betting window
-    await sleep(Math.max(50, Number(config.bettingWindowMs || 5000) / Math.max(0.25, Number(config.simulationSpeed || 1))));
+    // betting window (keeps the lease alive for slow-speed / long-window configs)
+    const bettingWait = await leaseAwareSleep(
+      Math.max(50, Number(config.bettingWindowMs || 5000) / Math.max(0.25, Number(config.simulationSpeed || 1))),
+      { store, sessionId, workerId, fencingToken, controller }
+    );
+    if (!bettingWait.ok) {
+      // Do not write with a stale fence. The successor worker owns this session now.
+      log("warn", "lease lost during betting window; abandoning round", { sessionId, roundNumber, reason: bettingWait.reason });
+      return;
+    }
 
     // re-check control state
     let session = await store.getSession(sessionId);
@@ -374,7 +401,10 @@ async function main() {
 
     await store.upsertRound(sessionId, workerId, fencingToken, { roundNumber, phase: "ENDED", crashMultiplier: crashAt, startedAt, endedAt: nowIso(), metadata: { simulated: true } });
     await store.recordEvent(sessionId, workerId, fencingToken, { eventType: "round_ended", level: "info", message: `Round ${roundNumber} ended at ${Number(crashAt).toFixed(2)}x.`, payload: { roundNumber, crashAt }, roundNumber });
-    await sleep(Math.max(100, 1800 / Math.max(0.25, Number(config.simulationSpeed || 1))));
+    await leaseAwareSleep(
+      Math.max(100, 1800 / Math.max(0.25, Number(config.simulationSpeed || 1))),
+      { store, sessionId, workerId, fencingToken, controller }
+    );
   }
 
   const heartbeat = heartbeatLoop().catch((e) => log("error", "heartbeat loop crashed", { error: e.message }));

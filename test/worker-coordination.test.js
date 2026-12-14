@@ -199,3 +199,70 @@ test("two workers competing: only lease owner can mutate; loser gets fencing_mis
   assert.throws(() => store.placeBet(session.id, w2.id, 999, { roundNumber: 1, amount: 10, cashOutAt: 2, idempotencyKey: "x", metadata: {} }), /Lease\/fencing validation failed/);
 });
 
+
+// Regression: long betting windows outlive the lease TTL unless the wait is sliced
+// and the lease renewed mid-wait. Previously a single sleep() let the lease expire,
+// allowing a second worker to claim the session mid-round (duplicate rounds, or a
+// settlement written with a stale fencing token).
+test("long waits are sliced so the lease is renewed before it can expire", async (t) => {
+  const { planLeaseSlices } = await import("../src/worker-core.js");
+  const ttl = 30;
+
+  // Default config (5s window, speed 1) finishes well inside one lease.
+  const normal = planLeaseSlices(5000, ttl);
+  assert.equal(normal.renewals, 0);
+  assert.ok(normal.slices * normal.sliceMs <= 10000);
+
+  // Worst case from validateConfig: 15s window at speed 0.25 = 60s wait.
+  const worst = planLeaseSlices(15000 / 0.25, ttl);
+  assert.equal(worst.sliceMs, 10000); // TTL/3
+  assert.ok(worst.renewals >= 5, `expected >=5 renewals, got ${worst.renewals}`);
+
+  // Every slice must be strictly shorter than the lease TTL, or it could expire mid-slice.
+  assert.ok(worst.sliceMs < ttl * 1000);
+
+  // A zero/negative wait must not schedule renewals.
+  assert.equal(planLeaseSlices(0, ttl).slices, 0);
+  assert.equal(planLeaseSlices(-5, ttl).renewals, 0);
+});
+
+// End-to-end proof against the real coordination store: renewing in TTL/3 slices keeps
+// ownership for the whole window, so a competing worker can never steal the session.
+// (Before the fix, a single 60s sleep against a 30s lease let worker B take over mid-round.)
+test("sliced wait renews the lease and keeps a competing worker out", async (t) => {
+  const { planLeaseSlices } = await import("../src/worker-core.js");
+  const store = makeStore(t);
+  const wa = store.registerWorker({ name: "wa", version: "2.0.0", host: "test", pid: 1 });
+  const wb = store.registerWorker({ name: "wb", version: "2.0.0", host: "test", pid: 2 });
+  const session = store.ensureSession({ userId: "u1" });
+  const sessionId = session.id;
+  const ttl = 15;
+
+  // Drive the store's clock explicitly instead of sleeping 45s of real time.
+  let clock = Date.now();
+  store.now = () => new Date(clock);
+
+  const lease = store.acquireLease(sessionId, wa.id, ttl);
+  assert.equal(lease.ok, true);
+
+  const { sliceMs, renewals } = planLeaseSlices(ttl * 3 * 1000, ttl);
+  assert.ok(renewals > 0, "a 3x-TTL wait must require renewals");
+  assert.ok(sliceMs < ttl * 1000, "a slice must never outlast the lease");
+
+  for (let i = 0; i < renewals; i++) {
+    // Mid-wait: worker B must be refused while worker A still holds a live lease.
+    const steal = store.acquireLease(sessionId, wb.id, ttl);
+    assert.equal(steal.ok, false, `steal must fail at slice ${i}`);
+    assert.equal(steal.reason, "lease_held");
+
+    clock += sliceMs;
+    const renewed = store.renewLease(sessionId, wa.id, lease.fencing_token, ttl);
+    assert.equal(renewed.ok, true, `renewal ${i} must succeed`);
+  }
+
+  // Control: stop renewing and the lease really does lapse, proving the test is sensitive.
+  clock += (ttl + 1) * 1000;
+  const stealAfterLapse = store.acquireLease(sessionId, wb.id, ttl);
+  assert.equal(stealAfterLapse.ok, true, "without renewal the lease lapses");
+  assert.notEqual(stealAfterLapse.fencing_token, lease.fencing_token);
+});

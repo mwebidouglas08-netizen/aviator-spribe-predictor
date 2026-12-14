@@ -204,6 +204,12 @@
     } else if (worker.state === "online" || worker.state === "healthy") {
       label = "Worker online";
       tone = "on";
+    } else if (worker.state === "heartbeat") {
+      // A driver heartbeated recently but holds no lease right now. That is the
+      // normal steady state for the in-database engine, which releases its lease
+      // between ticks, so this is genuinely online - not "no worker".
+      label = "Worker online (heartbeat)";
+      tone = "on";
     } else if (status === "running") {
       label = "Running, but no worker heartbeat — sim is not executing";
       tone = "bad";

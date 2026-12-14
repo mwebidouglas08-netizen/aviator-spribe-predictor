@@ -332,6 +332,31 @@ Fix: the test budget is now sized for the physics of the product
 **No assertion was changed, weakened, or skipped** — only wall-clock allowances
 and explanatory comments. Full local run: 46/46 passed in 1.9 min.
 
+### A browser-suite failure mode that is not a regression
+
+When running the suite against an externally supplied Chromium (as in a sandbox),
+do **not** add `--single-process` to the launch args to work around missing system
+libraries. It produces a run where ~30 of 60 tests fail in ~2 ms each with:
+
+```
+Error: browserContext.newPage: Target page, context or browser has been closed
+```
+
+That is the browser tearing itself down between tests, not the application
+misbehaving. It is easy to mistake for a real regression because the failing tests
+are spread across unrelated specs and pass individually.
+
+Working launch args for such an environment:
+
+```
+executablePath: /tmp/chromium
+args: [--no-sandbox, --disable-dev-shm-usage, --disable-gpu]
+LD_LIBRARY_PATH=/tmp/al2023/lib
+```
+
+With those, the suite is **60/60 in 3.6 min**, reproducibly across consecutive
+runs. `playwright.local.config.js` is gitignored; recreate it with these values.
+
 ---
 
 ## 9. Outstanding issues

@@ -177,3 +177,30 @@ test("api/events emits a well-formed snapshot on the success path", async (t) =>
   // Two frames: the open comment and one data frame.
   assert.equal(body.match(/data: /g).length, 1);
 });
+
+// Security: when Supabase is configured (i.e. real production), an unauthenticated
+// caller must get a 401 JSON error — never an event-stream, and never a data frame.
+// The local-dev identity fallback only exists when Supabase is unconfigured, so this
+// asserts the deployed configuration is the one that rejects.
+test("api/events returns 401 and no data frame when Supabase is configured but no token is sent", async (t) => {
+  const saved = { url: process.env.SUPABASE_URL, anon: process.env.SUPABASE_ANON_KEY, vercel: process.env.VERCEL };
+  process.env.VERCEL = "1";
+  process.env.SUPABASE_URL = "https://example.supabase.co";
+  process.env.SUPABASE_ANON_KEY = "anon-placeholder";
+  t.after(() => {
+    for (const [k, v] of [["SUPABASE_URL", saved.url], ["SUPABASE_ANON_KEY", saved.anon], ["VERCEL", saved.vercel]]) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  });
+
+  const handler = await loadHandler();
+  const res = mockRes();
+  await handler(mockReq(), res);
+
+  assert.equal(res.statusCode, 401);
+  assert.match(String(res.headers["content-type"]), /application\/json/);
+  assert.doesNotMatch(String(res.headers["content-type"]), /event-stream/);
+  const body = res.chunks.join("");
+  assert.doesNotMatch(body, /^data: /m, "an unauthenticated request must not emit an SSE frame");
+  assert.ok(!/supabase\.co|anon-placeholder/.test(body), "must not echo configuration");
+});

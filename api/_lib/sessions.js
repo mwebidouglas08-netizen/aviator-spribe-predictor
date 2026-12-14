@@ -151,16 +151,36 @@ export async function getStats(ctx, sessionId) {
 }
 
 /** Worker liveness for this session only — no global worker state is exposed. */
+// How long a driver heartbeat stays meaningful. The in-database engine ticks
+// every 5 seconds and writes last_worker_heartbeat_at on each tick, so anything
+// older than this means the scheduler really has stopped.
+const WORKER_HEARTBEAT_TTL_MS = 60_000;
+
 export async function workerState(ctx, session) {
+  const heartbeatAt = session?.last_worker_heartbeat_at ?? null;
+
   if (!session?.lease_worker_id || !session?.lease_expires_at) {
-    return { state: "idle", workerId: null, leaseExpiresAt: null, heartbeatAt: session?.last_worker_heartbeat_at ?? null };
+    // A lease is held only while a driver is actively working a step, and the
+    // in-database engine releases it between ticks. Lease state alone therefore
+    // cannot say whether a driver is alive: a running session can legitimately
+    // have no lease at the instant we look. Fall back to the heartbeat, which
+    // the engine writes on every tick, so we never claim "idle" or "not
+    // executing" while rounds are actually advancing.
+    const fresh = heartbeatAt ? Date.now() - new Date(heartbeatAt).getTime() < WORKER_HEARTBEAT_TTL_MS : false;
+    return {
+      state: fresh ? "heartbeat" : "idle",
+      workerId: null,
+      leaseExpiresAt: null,
+      heartbeatAt,
+    };
   }
+
   const live = new Date(session.lease_expires_at).getTime() > Date.now();
   return {
     state: live ? "online" : "lease-expired",
     workerId: session.lease_worker_id,
     leaseExpiresAt: session.lease_expires_at,
-    heartbeatAt: session.last_worker_heartbeat_at ?? null,
+    heartbeatAt,
   };
 }
 

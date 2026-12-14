@@ -98,6 +98,42 @@ test.describe("worker status honesty", () => {
     expect(text || "").not.toMatch(/online/i);
   });
 
+  test("a fresh heartbeat without a held lease is reported as online", async ({ page }) => {
+    // The in-database engine releases its lease between 5s ticks, so a running
+    // session legitimately has no lease at the instant the dashboard polls. A
+    // fresh heartbeat proves it is alive; calling that "not executing" would be
+    // false while rounds are actively advancing.
+    await withWorker(page, {
+      state: "heartbeat",
+      workerId: null,
+      leaseExpiresAt: null,
+      heartbeatAt: new Date().toISOString(),
+    });
+
+    const pill = page.locator("#workerStateText");
+    await expect(pill).toHaveText(/online/i);
+    await expect(pill).not.toHaveText(/not executing|no worker/i);
+    await expect(page.locator("#workerStateText.bad")).toHaveCount(0);
+  });
+
+  test("a stale heartbeat is not reported as online", async ({ page }) => {
+    // The counterpart guard: an old heartbeat must not be dressed up as health.
+    await page.route("**/api/state*", (route) => {
+      const payload = stateWithWorker({ state: "idle", workerId: null, leaseExpiresAt: null, heartbeatAt: null });
+      payload.data.session.status = "running";
+      payload.data.session.desired_state = "running";
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(payload) });
+    });
+    await page.route("**/api/events*", (route) =>
+      route.fulfill({ status: 200, contentType: "text/event-stream", body: ": connected\n\n" })
+    );
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await waitForStartup(page);
+
+    const text = (await page.locator("#workerStateText").textContent()) || "";
+    expect(text.toLowerCase()).not.toMatch(/online/i);
+  });
+
   test("a running session without a heartbeat is not presented as executing", async ({ page }) => {
     // The most dangerous case: session says running, but no worker is leased.
     await page.route("**/api/state*", (route) => {

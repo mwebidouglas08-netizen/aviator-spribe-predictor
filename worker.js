@@ -5,7 +5,7 @@ import { DEFAULT_CONFIG, validateConfig } from "./src/config.js";
 import { SimulatedGameConnector } from "./src/simulator.js";
 import { evaluateRisk, normalizeSessionConfig, planLeaseSlices } from "./src/worker-core.js";
 import { LocalWorkerCoordinationStore } from "./src/worker-coordination.js";
-import { roundMoney, nowIso } from "./src/utils.js";
+import { roundMoney, nowIso, sleep } from "./src/utils.js";
 
 const WORKER_NAME = process.env.WORKER_NAME || `aviator-worker-${process.pid}`;
 const WORKER_VERSION = process.env.WORKER_VERSION || "2.0.0";
@@ -353,6 +353,10 @@ async function main() {
     const speed = Math.max(0.25, Number(config.simulationSpeed || 1));
     const started = Date.now();
     let settled = false;
+    // Whether the multiplier actually reached crashAt. If the loop exits for any
+    // other reason (shutdown, stop, state change, lease loss) the round was
+    // interrupted: its true outcome was never observed, so it must not be settled.
+    let crashed = false;
     while (!controller.stop && !stopping) {
       const renewed = await store.renewLease(sessionId, workerId, fencingToken, LEASE_TTL_SECONDS);
       if (!renewed.ok) {
@@ -367,7 +371,7 @@ async function main() {
       if (!session || session.desired_state !== "running") { controller.stop = true; controller.reason = "state-changed"; break; }
       const elapsed = Date.now() - started;
       const raw = Math.exp(elapsed / 10000);
-      if (raw >= crashAt) break; // crash
+      if (raw >= crashAt) { crashed = true; break; } // genuine crash at crashAt
       const multiplier = Math.round(raw * 100) / 100;
       const activeBet = session.active_bet;
       if (!settled && activeBet && activeBet.status === "open" && Number(activeBet.roundNumber) === roundNumber && multiplier >= Number(activeBet.cashOutAt)) {
@@ -388,6 +392,33 @@ async function main() {
     // crash/end
     session = await store.getSession(sessionId);
     const activeBet = session?.active_bet;
+    const interruptedBet = Boolean(session && activeBet && activeBet.status === "open" && Number(activeBet.roundNumber) === roundNumber);
+
+    if (interruptedBet && !crashed) {
+      // The round was cut short (worker shutdown, stop, lease loss). We never saw
+      // whether the bet would have cashed out, so settling it as a loss would be a
+      // fabricated result. Park it for explicit reconciliation instead; the
+      // dashboard shows this state and the user resolves it.
+      const reason = controller.stop ? (controller.reason || "Round interrupted.") : "Round interrupted before outcome was known.";
+      try {
+        await store.markReconciliation(sessionId, workerId, fencingToken, reason);
+        await store.recordEvent(sessionId, workerId, fencingToken, {
+          eventType: "reconciliation_required", level: "warn",
+          message: `Round ${roundNumber} interrupted; outcome unknown, reconciliation required.`,
+          payload: { roundNumber, reason }, roundNumber
+        });
+      } catch (error) {
+        log("error", "failed to mark interrupted round for reconciliation", { sessionId, roundNumber, error: error.message });
+      }
+      // "ERROR" is the only phase the schema allows for a round that did not reach a
+      // real crash (BETTING/RUNNING/ENDED/STOPPED/ERROR). It is also the honest label:
+      // the round errored out, it did not end. Note simulation_rounds.crash_multiplier
+      // is NOT NULL-able in effect (defaults to 1, CHECK >= 1), so `interrupted` in
+      // metadata is the flag that marks this round as not having a real outcome.
+      await store.upsertRound(sessionId, workerId, fencingToken, { roundNumber, phase: "ERROR", crashMultiplier: null, startedAt, endedAt: nowIso(), metadata: { simulated: true, interrupted: true, reason } }).catch(() => {});
+      return;
+    }
+
     if (session && activeBet && activeBet.status === "open" && Number(activeBet.roundNumber) === roundNumber) {
       const settleKey = `bet:${sessionId}:${roundNumber}:settle`;
       const settledResult = await store.settleBet(sessionId, workerId, fencingToken, { roundNumber, outcome: "LOSS", multiplier: null, idempotencyKey: settleKey, metadata: { simulated: true, crashAt } });

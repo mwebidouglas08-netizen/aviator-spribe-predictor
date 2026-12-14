@@ -210,8 +210,19 @@
     } else if (worker.state === "offline" || worker.state === "stale") {
       label = "Worker offline — controls will queue until it returns";
       tone = "bad";
+    } else if (worker.state === "lease-expired") {
+      // The backend reports this when a lease existed but its TTL passed without a
+      // renewal, i.e. the worker died or was stopped. That is not "idle": idle means
+      // nothing was ever asked of a worker. Saying "Worker idle" here would hide a
+      // worker that stopped mid-session.
+      label = "Worker stopped responding — last lease expired";
+      tone = "bad";
+    } else if (worker.heartbeatAt && !worker.workerId) {
+      // A heartbeat with no current lease: it has run before but is not claiming work.
+      label = "Worker idle (no active lease)";
     } else {
-      label = "Worker idle";
+      label = "No worker has connected yet";
+      tone = "warn";
     }
     el.textContent = label;
     el.className = "worker-state " + tone;
